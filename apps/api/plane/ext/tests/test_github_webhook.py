@@ -307,7 +307,20 @@ def test_redelivery_is_skipped(env, linked, scheduled):
             },
             "review",
             "rev approved",
-            {"state": "approved"},
+            {"state": "approved", "has_body": False},
+        ),
+        (
+            "pull_request_review",
+            {
+                "action": "submitted",
+                "review": {"state": "commented", "body": "nit", "user": {"login": "rev"}, "commit_id": SHA},
+                "pull_request": pull(),
+                "repository": repository(),
+                "sender": {"login": "rev"},
+            },
+            "review",
+            "rev reviewed",
+            {"state": "commented", "has_body": True},
         ),
         (
             "issue_comment",

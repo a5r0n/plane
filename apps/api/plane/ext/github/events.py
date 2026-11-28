@@ -50,6 +50,7 @@ def _review(action, payload):
             review.get("commit_id") or (pr.get("head") or {}).get("sha"),
             state=state,
             review_url=review.get("html_url"),
+            has_body=bool((review.get("body") or "").strip()),
             draft=bool(pr.get("draft")),
         )
     ]
