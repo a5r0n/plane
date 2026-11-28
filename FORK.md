@@ -257,7 +257,8 @@ Env (see `apps/api/.env.example`):
 
 The endpoint checks `X-Hub-Signature-256` (401 when bad or missing), answers a ping with 200 and
 queues anything else for celery with 202. Its body cap is 25 MB (GitHub's own limit), not
-`FILE_SIZE_LIMIT`; larger bodies get 413.
+`FILE_SIZE_LIMIT`; larger bodies get 413. The stock proxy still caps every body at its own
+`FILE_SIZE_LIMIT`, so behind it a default-branch push over that size loses `base-moved`.
 
 - **PR → item:** the item in the repo's project whose Links hold the exact PR url (the newest
   link wins); only when no Link holds it, the item whose newest `deliver —` comment names it.
