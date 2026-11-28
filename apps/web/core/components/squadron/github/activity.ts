@@ -24,6 +24,8 @@ export type TGithubActivity = {
   pr?: { url: string; label: string };
   suffix?: string;
   sha?: string;
+  /** Shown after the sha, so a long list can't push the link and sha out of the one-line row. */
+  tail?: string;
 };
 
 const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)$/;
@@ -78,7 +80,7 @@ export const describeGithubActivity = (row: TRow): TGithubActivity | null => {
       if (value.verdict === "didn't run") return { who: "CI", action: "didn't run on", pr, suffix: at, sha };
       if (value.verdict === "failed") {
         const names = (value.failed ?? []).join(", ");
-        return { who: "CI", action: names ? `failed: ${names} on` : "failed on", pr, suffix: at, sha };
+        return { who: "CI", action: "failed on", pr, suffix: at, sha, tail: names ? `: ${names}` : undefined };
       }
       return null;
     }

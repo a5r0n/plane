@@ -52,6 +52,7 @@ export const IssueGithubActivity = observer(function IssueGithubActivity({ activ
             <code className="font-mono">{row.sha}</code>
           </>
         )}
+        {row.tail}
       </>
     </IssueActivityBlockComponent>
   );

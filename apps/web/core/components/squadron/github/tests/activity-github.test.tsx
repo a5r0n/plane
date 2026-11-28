@@ -26,13 +26,13 @@ const { describeGithubActivity } = await import("../activity");
 
 afterEach(cleanup);
 
-const URL = "https://github.com/a5r0n/plane/pull/32";
+const URL = "https://github.com/Acme/App/pull/32";
 const HEAD = "a".repeat(40);
-const MERGE = "bf9ae004a62539bd9c649fbe96cf21b5e3c42ea4";
+const MERGE = "c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffe";
 const row = (verb: string, value: object) => ({
   field: "github",
   verb,
-  new_value: JSON.stringify({ pr: URL, head_sha: HEAD, repo: "a5r0n/plane", login: "octo", ...value }),
+  new_value: JSON.stringify({ pr: URL, head_sha: HEAD, repo: "Acme/App", login: "octo", ...value }),
 });
 const text = (verb: string, value: object = {}) => {
   rows.r = row(verb, value);
@@ -41,7 +41,7 @@ const text = (verb: string, value: object = {}) => {
 
 describe("shown verbs", () => {
   it("merged names the PR, the merge sha and who merged", () => {
-    expect(text("merged", { merge_sha: MERGE, base: "squadron" })).toBe("octo merged #32 as bf9ae00");
+    expect(text("merged", { merge_sha: MERGE, base: "main" })).toBe("octo merged #32 as c0ffee0");
   });
 
   it("closed says without merging, and by whom", () => {
@@ -60,7 +60,7 @@ describe("shown verbs", () => {
 
   it("ci: passed, failed with names, didn't run, each with the head sha", () => {
     expect(text("ci", { verdict: "passed", failed: [] })).toBe("CI passed on #32 at aaaaaaa");
-    expect(text("ci", { verdict: "failed", failed: ["lint", "test"] })).toBe("CI failed: lint, test on #32 at aaaaaaa");
+    expect(text("ci", { verdict: "failed", failed: ["lint", "test"] })).toBe("CI failed on #32 at aaaaaaa: lint, test");
     expect(text("ci", { verdict: "didn't run", failed: [] })).toBe("CI didn't run on #32 at aaaaaaa");
   });
 
@@ -75,18 +75,19 @@ describe("shown verbs", () => {
 });
 
 describe("rows as the webhook writes them", () => {
+  // the webhook's json.dumps shape: ", " and ": " separators, a bot login
   it("a merged row", () => {
     const parts = describeGithubActivity({
       verb: "merged",
       new_value:
-        '{"pr": "https://github.com/a5r0n/squadron/pull/94", "head_sha": "d67dc774e19bf7f83740c1c57e09a250ca8d7d2b", "repo": "a5r0n/squadron", "login": "squadronapp[bot]", "merge_sha": "5170df439dcdb8220630c47c0281ff668a58e3af", "base": "main"}',
+        '{"pr": "https://github.com/Acme/App/pull/7", "head_sha": "1111111111111111111111111111111111111111", "repo": "Acme/App", "login": "acme-app[bot]", "merge_sha": "2222222222222222222222222222222222222222", "base": "main"}',
     });
     expect(parts).toEqual({
-      who: "squadronapp[bot]",
+      who: "acme-app[bot]",
       action: "merged",
-      pr: { url: "https://github.com/a5r0n/squadron/pull/94", label: "#94" },
+      pr: { url: "https://github.com/Acme/App/pull/7", label: "#7" },
       suffix: "as",
-      sha: "5170df4",
+      sha: "2222222",
     });
   });
 
@@ -94,9 +95,9 @@ describe("rows as the webhook writes them", () => {
     const parts = describeGithubActivity({
       verb: "ci",
       new_value:
-        '{"pr": "https://github.com/a5r0n/plane/pull/34", "head_sha": "f2b5f4717d5da331830f85a079d02ed02d2162d3", "verdict": "failed", "failed": ["E2E"]}',
+        '{"pr": "https://github.com/Acme/App/pull/7", "head_sha": "3333333333333333333333333333333333333333", "verdict": "failed", "failed": ["E2E"]}',
     });
-    expect(parts).toMatchObject({ who: "CI", action: "failed: E2E on", suffix: "at", sha: "f2b5f47" });
+    expect(parts).toMatchObject({ who: "CI", action: "failed on", suffix: "at", sha: "3333333", tail: ": E2E" });
   });
 });
 
