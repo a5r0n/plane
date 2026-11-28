@@ -48,18 +48,17 @@ def push_host(endpoint):
 def enqueue(issue_id, actor_id, activities, notifications):
     """Called after notification rows are saved; never raises, and only queues work."""
     try:
-        if vapid() is None or not activities:
+        if vapid() is None:
             return
-        send_push.delay(
-            issue_id=str(issue_id),
-            actor_id=str(actor_id),
-            activities=[
-                {"field": a.get("field"), "verb": a.get("verb"), "new_identifier": a.get("new_identifier")}
-                for a in activities
-                if str((a.get("issue_detail") or {}).get("id", issue_id)) == str(issue_id)
-            ],
-            mentioned=sorted({str(n.receiver_id) for n in notifications if n.sender == MENTIONED}),
-        )
+        # a repeat description edit adds no activity, but its mention rows still count
+        mentioned = sorted({str(n.receiver_id) for n in notifications if n.sender == MENTIONED})
+        activities = [
+            {"field": a.get("field"), "verb": a.get("verb"), "new_identifier": a.get("new_identifier")}
+            for a in activities or []
+            if str((a.get("issue_detail") or {}).get("id", issue_id)) == str(issue_id)
+        ]
+        if activities or mentioned:
+            send_push.delay(issue_id=str(issue_id), actor_id=str(actor_id), activities=activities, mentioned=mentioned)
     except Exception:
         logger.exception("push: could not queue")
 

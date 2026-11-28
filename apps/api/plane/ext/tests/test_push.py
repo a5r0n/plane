@@ -6,6 +6,7 @@
 
 import json
 import time
+from contextlib import contextmanager
 from unittest import mock
 
 import pytest
@@ -14,6 +15,7 @@ from rest_framework.test import APIClient
 from plane.bgtasks.issue_activities_task import issue_activity
 from plane.bgtasks.notification_task import notifications
 from plane.db.models import (
+    APIToken,
     Issue,
     IssueAssignee,
     IssueComment,
@@ -83,14 +85,21 @@ def state(project, name):
     return State.objects.get(project=project, name=name)
 
 
-def run(type, issue, actor, requested, current=None):
-    """The real activity and notification tasks, inline; returns the pushes as (user_id, payload)."""
+@contextmanager
+def pipeline():
+    """The real activity, notification and push tasks, inline; yields the pushes as (user_id, payload)."""
     sent = []
     with (
+        mock.patch.object(issue_activity, "delay", side_effect=lambda **kw: issue_activity(**kw)),
         mock.patch.object(notifications, "delay", side_effect=lambda **kw: notifications(**kw)),
         mock.patch.object(push.send_push, "delay", side_effect=lambda **kw: push.send_push(**kw)),
         mock.patch.object(push, "deliver", side_effect=lambda sub, data, keys: sent.append((sub.user_id, data))),
     ):
+        yield sent
+
+
+def run(type, issue, actor, requested, current=None):
+    with pipeline() as sent:
         issue_activity(
             type=type,
             requested_data=json.dumps(requested),
@@ -110,10 +119,10 @@ def assign(issue, actor, user):
 
 
 def move(issue, actor, name):
-    old = issue.state_id
-    issue.state = state(issue.project, name)
-    issue.save()
-    return run("issue.activity.updated", issue, actor, {"state_id": str(issue.state_id)}, {"state_id": str(old)})
+    old, new = issue.state_id, state(issue.project, name)
+    Issue.objects.filter(pk=issue.pk).update(state=new)  # save() would clear created_by outside a request
+    issue.refresh_from_db()
+    return run("issue.activity.updated", issue, actor, {"state_id": str(new.id)}, {"state_id": str(old)})
 
 
 # ---------------------------------------------------------------- Needs you
@@ -139,15 +148,20 @@ def test_self_assign_sends_nothing(item, owner):
 
 
 @pytest.mark.django_db
-def test_created_already_assigned_over_the_api(project, owner, pilot):
-    """The v1 API sends `assignees`; the assignee is subscribed, gets an inbox row and a push."""
+def test_created_already_assigned_over_the_api(clients, project, owner, pilot):
+    """The v1 create sends `assignees`; the assignee is subscribed, gets an inbox row and a push."""
+    token = APIToken.objects.create(user=pilot, label="Pilot", token="pilot-token-for-push")
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=token.token)
     subscribe(owner)
-    issue = make_issue(project, "Born assigned")
-    IssueAssignee.objects.create(issue=issue, assignee=owner, project=project, workspace=project.workspace)
-    sent = run("issue.activity.created", issue, pilot, {"name": "Born assigned", "assignees": [str(owner.id)]})
+    url = f"/api/v1/workspaces/{project.workspace.slug}/projects/{project.id}/work-items/"
+    with pipeline() as sent:
+        response = client.post(url, {"name": "Born assigned", "assignees": [str(owner.id)]}, format="json")
+    assert response.status_code == 201, response.data
 
-    assert IssueSubscriber.objects.filter(issue=issue, subscriber=owner).exists()
-    assert Notification.objects.filter(entity_identifier=issue.id, receiver=owner).exists()
+    issue_id = response.data["id"]
+    assert IssueSubscriber.objects.filter(issue_id=issue_id, subscriber=owner).exists()
+    assert Notification.objects.filter(entity_identifier=issue_id, receiver=owner).exists()
     assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"{pilot.display_name} assigned you")]
 
 
@@ -158,6 +172,16 @@ def test_mention_in_description_is_needs_you(item, owner, pilot):
         f'<p>hey <mention-component entity_identifier="{owner.id}" entity_name="user_mention"></mention-component></p>'
     )
     sent = run("issue.activity.updated", item, pilot, {"description_html": html}, {"description_html": "<p></p>"})
+    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"{pilot.display_name} mentioned you")]
+
+
+@pytest.mark.django_db
+def test_mention_in_a_repeat_description_edit(item, owner, pilot):
+    """A second edit by the same actor adds no activity; its mention still pushes."""
+    subscribe(owner)
+    run("issue.activity.updated", item, pilot, {"description_html": "<p>a</p>"}, {"description_html": "<p></p>"})
+    html = f'<p>a <mention-component entity_identifier="{owner.id}" entity_name="user_mention"></mention-component></p>'
+    sent = run("issue.activity.updated", item, pilot, {"description_html": html}, {"description_html": "<p>a</p>"})
     assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"{pilot.display_name} mentioned you")]
 
 
@@ -256,8 +280,9 @@ def test_no_vapid_keys_means_no_send(item, owner, pilot, monkeypatch):
     monkeypatch.delenv("VAPID_PRIVATE_KEY")
     subscribe(owner)
     with mock.patch.object(push.send_push, "delay") as queued:
-        sent = assign(item, pilot, owner)
-    assert sent == [] and not queued.called
+        push.enqueue(item.id, pilot.id, [{"field": "assignees", "new_identifier": str(owner.id)}], [])
+    assert not queued.called
+    assert assign(item, pilot, owner) == []
 
 
 @pytest.mark.django_db
