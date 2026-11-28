@@ -16,6 +16,7 @@ from plane.ext.properties import (
     SessionPropertyDetailEndpoint,
     SessionPropertyListCreateEndpoint,
 )
+from plane.ext.push_views import ConfigEndpoint, SettingsEndpoint, SubscriptionEndpoint
 from plane.ext.relations import WorkItemRelationRemoveEndpoint
 from plane.ext.search import WorkItemSearchEndpoint
 from plane.ext.steps import (
@@ -138,6 +139,17 @@ urlpatterns = [
         SESSION_PROJECT + "issues/<uuid:issue_id>/custom-fields/",
         ItemCustomFieldsEndpoint.as_view(http_method_names=["get", "patch"]),
         name="squadron-session-custom-fields",
+    ),
+    path("users/me/push/config/", ConfigEndpoint.as_view(http_method_names=["get"]), name="squadron-push-config"),
+    path(
+        "users/me/push/subscriptions/",
+        SubscriptionEndpoint.as_view(http_method_names=["get", "post", "delete"]),
+        name="squadron-push-subscriptions",
+    ),
+    path(
+        "users/me/push/settings/",
+        SettingsEndpoint.as_view(http_method_names=["get", "patch"]),
+        name="squadron-push-settings",
     ),
 ]
 

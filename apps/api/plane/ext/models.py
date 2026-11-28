@@ -4,6 +4,8 @@
 
 """Fork tables (label squadron_ext); see FORK.md, Migrations."""
 
+import uuid
+
 from django.conf import settings
 from django.db import models
 
@@ -111,3 +113,35 @@ class ActivityProvenance(models.Model):
 
     class Meta:
         db_table = "squadron_ext_activity_provenance"
+
+
+class PushSubscription(models.Model):
+    """One browser's Web Push subscription; the endpoint is unique, so a device belongs to one user."""
+
+    id = models.UUIDField(default=uuid.uuid4, primary_key=True, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="squadron_push_subscriptions"
+    )
+    endpoint = models.CharField(max_length=2048, unique=True)
+    p256dh = models.CharField(max_length=255)
+    auth = models.CharField(max_length=255)
+    user_agent = models.CharField(max_length=512, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_success_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "squadron_ext_push_subscriptions"
+
+
+class PushSettings(models.Model):
+    """Which push kinds a user wants; no row means all on."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True, related_name="squadron_push_settings"
+    )
+    needs_you = models.BooleanField(default=True)
+    finished = models.BooleanField(default=True)
+    lead_finished = models.BooleanField(default=True)  # Finished pushes received only as project lead
+
+    class Meta:
+        db_table = "squadron_ext_push_settings"

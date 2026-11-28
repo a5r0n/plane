@@ -30,6 +30,8 @@ from django.db.models import Subquery
 from celery import shared_task
 from bs4 import BeautifulSoup
 
+from plane.ext.push import enqueue as push_enqueue  # squadron: web push
+
 
 # =========== Issue Description Html Parsing and notification Functions ======================
 
@@ -667,6 +669,7 @@ def notifications(
             )
             # Bulk create notifications
             Notification.objects.bulk_create(bulk_notifications, batch_size=100)
+            push_enqueue(issue_id, actor_id, issue_activities_created, bulk_notifications)  # squadron: web push
             EmailNotificationLog.objects.bulk_create(bulk_email_logs, batch_size=100, ignore_conflicts=True)
         return
     except Exception as e:

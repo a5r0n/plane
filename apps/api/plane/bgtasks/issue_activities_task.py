@@ -37,6 +37,7 @@ from plane.utils.exception_logger import log_exception
 from plane.utils.issue_relation_mapper import get_inverse_relation
 from plane.utils.uuid import is_valid_uuid
 from plane.ext.provenance import record_provenance  # squadron: activity provenance
+from plane.db.models import IssueAssignee  # squadron: default assignee on create
 
 
 def extract_ids(data: dict | None, primary_key: str, fallback_key: str) -> set[str]:
@@ -580,7 +581,12 @@ def create_issue_activity(
     issue_activity.save(update_fields=["created_at", "actor_id"])
     record_provenance([issue_activity])  # squadron: activity provenance
     requested_data = json.loads(requested_data) if requested_data is not None else None
-    if requested_data.get("assignee_ids") is not None:
+    # squadron: the v1 API sends assignees, the web app assignee_ids; none sent means the project default
+    if not extract_ids(requested_data, "assignee_ids", "assignees"):
+        requested_data["assignee_ids"] = list(
+            IssueAssignee.objects.filter(issue_id=issue_id).values_list("assignee_id", flat=True)
+        )
+    if requested_data.get("assignee_ids") or requested_data.get("assignees"):
         track_assignees(
             requested_data,
             current_instance,
