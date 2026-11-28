@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 from celery import shared_task
 from django.utils import timezone
 
-from plane.db.models import Issue, IssueAssignee, ProjectMember, State, User
+from plane.db.models import Issue, IssueAssignee, IssueSubscriber, ProjectMember, State, User
 from plane.ext.models import PushSettings, PushSubscription
 
 logger = logging.getLogger("plane.worker")
@@ -93,7 +93,9 @@ def classify(issue, actor_id, activities, mentioned):
             if state and state.group in FINISHED_GROUPS:
                 line = f"moved it to {state.name}"
                 add(issue.created_by_id, FINISHED, line)
-                add(issue.project.project_lead_id, LEAD_FINISHED, line)  # the creator, if also lead, got FINISHED
+                for follower in IssueSubscriber.objects.filter(issue=issue).values_list("subscriber_id", flat=True):
+                    add(follower, FINISHED, line)
+                add(issue.project.project_lead_id, LEAD_FINISHED, line)  # a lead who created or follows got FINISHED
     return out
 
 

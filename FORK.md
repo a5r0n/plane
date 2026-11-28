@@ -249,10 +249,11 @@ kinds for all their devices. Each kind is on until switched off (`squadron_ext_p
 
 - **Needs you** (`needs_you`): someone else assigned you (also when the item is created already
   assigned), mentioned you in the description or a comment, or commented on an item assigned to you.
-- **Finished** (`finished`): an item you created moved to a `completed` or `cancelled` state.
+- **Finished** (`finished`): an item you created or follow (assigned, commented, watching) moved to
+  a `completed` or `cancelled` state.
 - **Finished in projects I lead** (`lead_finished`): the same move on any item in a project you
-  lead, sent whether or not you follow the item. Shown only to a project lead. If you created the
-  item, the Finished switch applies instead.
+  lead, sent whether or not you follow the item. Shown only to a project lead. If you created or
+  follow the item, the Finished switch applies instead.
 
 No one gets a push for their own change, and a receiver gets at most one push per change, from an
 active project member's view. The push is `<ID>-<seq> <item name>` and one line ("Ana assigned you",

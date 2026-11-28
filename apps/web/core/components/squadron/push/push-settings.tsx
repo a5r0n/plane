@@ -33,7 +33,7 @@ const KINDS: { key: keyof TPushKinds; title: string; description: string }[] = [
   {
     key: "finished",
     title: "Finished",
-    description: "An item you created is moved to a completed or cancelled state.",
+    description: "An item you created or follow is moved to a completed or cancelled state.",
   },
   {
     key: "lead_finished",

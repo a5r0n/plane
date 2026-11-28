@@ -218,6 +218,28 @@ def test_finished_goes_to_the_creator(item, owner, pilot, name):
 
 
 @pytest.mark.django_db
+def test_finished_goes_to_every_follower_but_the_actor(workspace, project, item, owner, pilot):
+    follower = add_member(workspace, project, "follower@example.com")
+    for user in (follower, pilot):
+        IssueSubscriber.objects.create(issue=item, subscriber=user, project=project, workspace=workspace)
+        subscribe(user)
+    subscribe(owner)
+    PushSettings.objects.create(user=follower, lead_finished=False)  # a follower is under Finished, not the lead switch
+    sent = move(item, pilot, "Done")
+    assert sorted(u for u, _ in sent) == sorted([owner.id, follower.id])
+    assert {d["body"] for _, d in sent} == {f"{pilot.display_name} moved it to Done"}
+
+
+@pytest.mark.django_db
+def test_follower_with_finished_off_gets_nothing(workspace, project, item, owner, pilot):
+    follower = add_member(workspace, project, "follower@example.com")
+    IssueSubscriber.objects.create(issue=item, subscriber=follower, project=project, workspace=workspace)
+    subscribe(follower)
+    PushSettings.objects.create(user=follower, finished=False)
+    assert move(item, pilot, "Done") == []
+
+
+@pytest.mark.django_db
 def test_in_progress_sends_nothing(item, owner, pilot):
     subscribe(owner)
     assert move(item, pilot, "In Progress") == []
