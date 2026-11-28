@@ -580,7 +580,8 @@ def create_issue_activity(
     issue_activity.save(update_fields=["created_at", "actor_id"])
     record_provenance([issue_activity])  # squadron: activity provenance
     requested_data = json.loads(requested_data) if requested_data is not None else None
-    if requested_data.get("assignee_ids") is not None:
+    # squadron: the v1 API sends assignees, the web app assignee_ids
+    if requested_data.get("assignee_ids") is not None or requested_data.get("assignees") is not None:
         track_assignees(
             requested_data,
             current_instance,

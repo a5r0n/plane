@@ -9,3 +9,7 @@
 **Edit:** call `record_provenance` right after the "created the issue" row in `create_issue_activity`
 
 **Why:** That row is made with `IssueActivity.objects.create`, outside the bulk insert, so the call after `bulk_create` never sees it
+
+**Edit:** `create_issue_activity` also tracks assignees when the request uses the `assignees` key
+
+**Why:** The v1 API sends `assignees`, so an item created already assigned got no assignee activity, subscription or notification, and no Needs you push

@@ -242,6 +242,50 @@ property rows are written inline in the request, so they record the request's pr
 (`record_provenance(activities, request)`). A provenance failure is logged and never loses the
 activity.
 
+## Web Push
+
+A user turns push on per device in Profile > Notifications ("Push on this device"), and picks the
+kinds for all their devices. Each kind is on until switched off (`squadron_ext_push_settings`):
+
+- **Needs you** (`needs_you`): someone else assigned you (also when the item is created already
+  assigned), mentioned you in the description or a comment, or commented on an item assigned to you.
+- **Finished** (`finished`): an item you created moved to a `completed` or `cancelled` state.
+- **Finished in projects I lead** (`lead_finished`): the same move on any item in a project you
+  lead, sent whether or not you follow the item. Shown only to a project lead. If you created the
+  item, the Finished switch applies instead.
+
+No one gets a push for their own change, and a receiver gets at most one push per change, from an
+active project member's view. The push is `<ID>-<seq> <item name>` and one line ("Ana assigned you",
+"Ana moved it to Done"); it never carries the description or a comment. Its tag is the item, and
+tapping it opens the item.
+
+How it's sent (`plane/ext/push.py`): after `notifications` saves the inbox rows, a hook (see Hook
+log) calls `enqueue`, which only queues `send_push` and never raises. `send_push` works out the
+receivers from the change's activities and the mention rows, then sends with `pywebpush` to each of
+their subscriptions (`squadron_ext_push_subscriptions`, migration `0004`). A `404` or `410` from the
+push service deletes that subscription. Logs name only the push service host.
+
+The routes (`plane/ext/push_views.py`, session only): `GET /api/users/me/push/config/` (enabled and
+the public key), `POST`/`DELETE /api/users/me/push/subscriptions/` (by endpoint; a POST moves an
+endpoint to the caller, a DELETE removes only the caller's), `GET`/`PATCH /api/users/me/push/settings/`.
+Only endpoints on browser push services (`fcm.googleapis.com`, `*.push.services.mozilla.com`,
+`*.notify.windows.com`, `*.push.apple.com`) are accepted, since the server POSTs to them.
+
+The browser side is `public/push-sw.js`, registered at scope `/`. It handles only `push` and
+`notificationclick` and has no `fetch` handler, so it never serves a page: showing a push needs no
+login session, and a failed update check (say, redirected to a login proxy) leaves the installed
+worker running.
+
+Configuration: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (raw P-256 keys, base64url) and
+`VAPID_SUBJECT` (`mailto:` or `https:` contact) in the API and worker env. With any of them unset,
+the block is hidden and nothing is sent. Make a key pair with:
+
+```bash
+python -c "import base64; from cryptography.hazmat.primitives.asymmetric import ec; from cryptography.hazmat.primitives import serialization as s; k = ec.generate_private_key(ec.SECP256R1()); b = lambda x: base64.urlsafe_b64encode(x).rstrip(b'=').decode(); print('VAPID_PRIVATE_KEY=' + b(k.private_numbers().private_value.to_bytes(32, 'big'))); print('VAPID_PUBLIC_KEY=' + b(k.public_key().public_bytes(s.Encoding.X962, s.PublicFormat.UncompressedPoint)))"
+```
+
+Changing the key pair makes every existing subscription fail; each device re-enables push once.
+
 ## Epics
 
 An epic is a work item whose type has `is_epic` set. `plane.ext` creates one `Epic` type per
