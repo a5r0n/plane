@@ -153,6 +153,14 @@ def finishes(old, new):
     return out
 
 
+def written_note(old, new, step_id):
+    """The step's note when this write changed it, else "": an older note is never the finisher's."""
+    as_list = lambda value: value if isinstance(value, list) else [value] if value else []  # noqa: E731
+    find = lambda value: next((s for s in as_list(value) if str(s.get("id")) == step_id), {})  # noqa: E731
+    note = find(new).get("note") or ""
+    return note if note != (find(old).get("note") or "") else ""
+
+
 def held(issue, settings):
     state = issue.state
     if state is None:
@@ -162,11 +170,12 @@ def held(issue, settings):
 
 
 class Context:
-    def __init__(self, issue, step, actor_id, provenance):
+    def __init__(self, issue, step, actor_id, provenance, note=""):
         from plane.db.models import Workspace
         from plane.ext.models import WorkItemStep
 
         self.issue, self.step, self.actor_id, self.provenance = issue, step, actor_id, provenance
+        self.note = note  # the note the finishing write set
         self.path = list(WorkItemStep.objects.filter(issue_id=issue.id).order_by(*WorkItemStep.ORDER))
         self.slug = Workspace.objects.values_list("slug", flat=True).get(pk=issue.workspace_id)
 
@@ -234,16 +243,16 @@ def publish_webhook(**kwargs):
     transaction.on_commit(lambda: model_activity.delay(**kwargs))
 
 
-def run(issue_id, step_id, outcome, actor_id, cause, origin=None):
+def run(issue_id, step_id, outcome, actor_id, cause, origin=None, note=""):
     """Apply a finished step's effects as `actor_id`; never raises and never undoes the finish."""
     try:
         with transaction.atomic():  # a savepoint: a failure here must not abort the caller's write
-            _run(issue_id, step_id, outcome, actor_id, cause, origin or {})
+            _run(issue_id, step_id, outcome, actor_id, cause, origin or {}, note)
     except Exception as e:
         log_exception(e)
 
 
-def _run(issue_id, step_id, outcome, actor_id, cause, origin):
+def _run(issue_id, step_id, outcome, actor_id, cause, origin, note=""):
     from plane.db.models import Issue
     from plane.ext.models import WorkItemStep
 
@@ -272,7 +281,7 @@ def _run(issue_id, step_id, outcome, actor_id, cause, origin):
         "agent": f"effect:{cause}"[:255],
         "hop": hop + 1,
     }
-    ctx = Context(issue, step, actor, provenance)
+    ctx = Context(issue, step, actor, provenance, note)
     for name, value in effects:
         try:
             with transaction.atomic():  # one effect failing leaves the others

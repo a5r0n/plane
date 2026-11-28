@@ -568,7 +568,7 @@ def test_session_routes_read_and_press(
     assert (prov.channel, prov.client_agent) == ("app", "effect:button:Approve")
 
 
-# a recheck's fixes
+# skipped and guest assignees, old notes, presses on finished steps, bad lines kept from before
 
 
 @pytest.mark.django_db
@@ -591,19 +591,34 @@ def test_assign_passes_over_skipped_steps(
 
 
 @pytest.mark.django_db
-def test_leaving_failed_without_a_note_clears_it(client, item, create_user, django_capture_on_commit_callbacks):
-    failed = {"title": "Build", "status": "failed", "note": "old failure", "detail": "on done: comment"}
-    set_path(client, item, [failed])
-    step = path(item)[0]
-    client.patch(steps_url(item, f"{step.id}/"), {"status": "pending"}, format="json")
-    assert path(item)[0].note == ""
-    client.patch(steps_url(item, f"{step.id}/"), {"status": "failed", "note": "again"}, format="json")
+@pytest.mark.parametrize("status", ["pending", "done", "skipped"])
+def test_a_plain_step_keeps_its_failure_note(client, item, status):
+    set_path(client, item, [{"title": "Build", "status": "failed", "note": "tests broke"}])
+    client.patch(steps_url(item, f"{path(item)[0].id}/"), {"status": status}, format="json")
+    assert (path(item)[0].status, path(item)[0].note) == (status, "tests broke")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "before",
+    [
+        {"status": "failed", "note": "old failure"},
+        {"status": "done", "note": "old done"},
+        {"status": "skipped", "note": "old skip"},
+    ],
+)
+def test_comment_posts_only_the_finishing_note(client, item, before, django_capture_on_commit_callbacks):
+    set_path(client, item, [{"title": "Build", "detail": "on done: comment", **before}])
+    url = steps_url(item, f"{path(item)[0].id}/")
+    if before["status"] != "failed":
+        client.patch(url, {"status": "pending"}, format="json")
     with django_capture_on_commit_callbacks(execute=True):
-        response = client.patch(steps_url(item, f"{step.id}/"), {"status": "done"}, format="json")
-    assert response.data["note"] == ""
+        client.patch(url, {"status": "done"}, format="json")
     assert not IssueComment.objects.filter(issue=item).exists()
-    client.patch(steps_url(item, f"{step.id}/"), {"note": "kept on a done step"}, format="json")
-    assert path(item)[0].note == "kept on a done step"
+    client.patch(url, {"status": "pending"}, format="json")
+    with django_capture_on_commit_callbacks(execute=True):
+        client.patch(url, {"status": "done", "note": "shipped"}, format="json")
+    assert ["shipped" in c.comment_html for c in IssueComment.objects.filter(issue=item)] == [True]
 
 
 @pytest.mark.django_db

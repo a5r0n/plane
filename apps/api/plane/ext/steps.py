@@ -192,8 +192,6 @@ def mark_steps(response):
 
 
 def apply_fields(step, data):
-    if step.status == "failed" and data.get("status", "failed") != "failed" and "note" not in data:
-        step.note = ""  # the failure note doesn't carry over to the step's next outcome
     for field, value in data.items():
         if field == "actor":
             step.actor_id = value
@@ -249,7 +247,8 @@ def _after(issue, actor_id, verb, old_value, new_value, step_id, slug, origin, n
 def run_effects(issue, old_value, new_value, actor_id, cause, origin):
     """The effects of every step this write finished, in path order."""
     for step_id, outcome in effects.finishes(old_value, new_value):
-        effects.run(issue.id, step_id, outcome, actor_id, cause, origin)
+        note = effects.written_note(old_value, new_value, step_id)
+        effects.run(issue.id, step_id, outcome, actor_id, cause, origin, note=note)
 
 
 def record(request, issue, verb, comment, old_value, new_value, step_id=None, cause=None):

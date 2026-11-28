@@ -126,7 +126,7 @@ class Comment:
         from plane.app.serializers import IssueCommentSerializer
         from plane.db.models import IssueComment
 
-        text = (ctx.step.note or "").strip()
+        text = (ctx.note or "").strip()  # only a note the finishing write set
         if not text:
             return
         comment = IssueComment(

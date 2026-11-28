@@ -105,7 +105,7 @@ describe("StepsStore", () => {
     await expect(store.press(ref, a.id, { label: "Ok", outcome: "done", note: false })).resolves.toEqual(saved);
   });
 
-  it("refetches the item after a plain finish or failure, not after other edits", async () => {
+  it("refetches the item after a finish, failure or skip, not after other edits", async () => {
     const a = step();
     const update = vi.fn();
     const onItemChanged = vi.fn();
@@ -113,8 +113,8 @@ describe("StepsStore", () => {
     await store.fetch(ref);
     update.mockResolvedValueOnce({ ...a, title: "renamed" });
     await store.update(ref, a.id, { title: "renamed" });
-    update.mockResolvedValueOnce({ ...a, status: "skipped" });
-    await store.update(ref, a.id, { status: "skipped" });
+    update.mockResolvedValueOnce({ ...a, status: "pending" });
+    await store.update(ref, a.id, { status: "pending" });
     await Promise.resolve();
     expect(onItemChanged).not.toHaveBeenCalled();
     update.mockResolvedValueOnce({ ...a, status: "failed", note: "broke" });
@@ -123,6 +123,32 @@ describe("StepsStore", () => {
     update.mockResolvedValueOnce({ ...a, status: "done" });
     await store.update(ref, a.id, { status: "done" });
     await vi.waitFor(() => expect(onItemChanged).toHaveBeenCalledTimes(2));
+    update.mockResolvedValueOnce({ ...a, status: "skipped" });
+    await store.update(ref, a.id, { status: "skipped" });
+    await vi.waitFor(() => expect(onItemChanged).toHaveBeenCalledTimes(3));
+    expect(onItemChanged).toHaveBeenCalledWith(ref);
+  });
+
+  it("refetches the item after an add, a delete and a reorder, since each can start a wait", async () => {
+    const [a, b] = [step(), step()];
+    const onItemChanged = vi.fn();
+    const store = new StepsStore(
+      api({
+        list: vi.fn().mockResolvedValue([a, b]),
+        create: vi.fn().mockResolvedValue(step()),
+        remove: vi.fn().mockResolvedValue(undefined),
+        reorder: vi.fn().mockResolvedValue([b, a]),
+      }),
+      undefined,
+      onItemChanged
+    );
+    await store.fetch(ref);
+    await store.add(ref, { title: "new" });
+    await vi.waitFor(() => expect(onItemChanged).toHaveBeenCalledTimes(1));
+    await store.reorder(ref, [b, a]);
+    await vi.waitFor(() => expect(onItemChanged).toHaveBeenCalledTimes(2));
+    await store.remove(ref, a.id);
+    await vi.waitFor(() => expect(onItemChanged).toHaveBeenCalledTimes(3));
     expect(onItemChanged).toHaveBeenCalledWith(ref);
   });
 

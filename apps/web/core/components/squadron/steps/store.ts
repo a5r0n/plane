@@ -11,7 +11,8 @@ import type { TStepsApi } from "./service";
 import type { TStep, TStepAction, TStepInput, TStepSummary } from "./types";
 
 type TRef = { slug: string; projectId: string; issueId: string };
-const FINISHED = new Set(["done", "failed"]);
+// Statuses that end a step, so effects may run or the next step (maybe a decided wait) becomes current.
+const ENDED = new Set(["done", "failed", "skipped"]);
 
 /** Each work item's path, with optimistic writes that roll back on failure. */
 export class StepsStore {
@@ -22,7 +23,7 @@ export class StepsStore {
   constructor(
     private api: TStepsApi,
     private onSummary: (issueId: string, summary: TStepSummary | null) => void = () => {},
-    // A finish can run effects that change the item itself (state, assignees, comments).
+    // A step write can run effects, or start a wait whose effects run, that change the item itself.
     private onItemChanged: (ref: TRef) => Promise<unknown> | void = () => {}
   ) {
     makeObservable(this, {
@@ -74,6 +75,7 @@ export class StepsStore {
     const steps = [...(this.stepsByIssue[issueId] ?? [])];
     steps.splice(position ?? steps.length, 0, step);
     this.set(issueId, steps);
+    this.itemChanged({ slug, projectId, issueId });
     return step;
   };
 
@@ -85,7 +87,7 @@ export class StepsStore {
       issueId,
       (this.stepsByIssue[issueId] ?? []).map((step) => (step.id === stepId ? saved : step))
     );
-    if (data.status && FINISHED.has(saved.status)) this.itemChanged({ slug, projectId, issueId });
+    if (data.status && ENDED.has(saved.status)) this.itemChanged({ slug, projectId, issueId });
     return saved;
   };
 
@@ -115,6 +117,7 @@ export class StepsStore {
   remove = async ({ slug, projectId, issueId }: TRef, stepId: string) => {
     const next = (this.stepsByIssue[issueId] ?? []).filter((step) => step.id !== stepId);
     await this.optimistic(issueId, next, () => this.api.remove(slug, projectId, issueId, stepId));
+    this.itemChanged({ slug, projectId, issueId });
   };
 
   reorder = async ({ slug, projectId, issueId }: TRef, ordered: TStep[]) => {
@@ -127,5 +130,6 @@ export class StepsStore {
       )
     );
     this.set(issueId, saved);
+    this.itemChanged({ slug, projectId, issueId });
   };
 }
