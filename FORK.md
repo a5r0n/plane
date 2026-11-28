@@ -334,6 +334,10 @@ queues anything else for celery with 202. Its body cap is 25 MB (GitHub's own li
 
 The v1 activity API and the workspace feed hide `checks` rows.
 
+The web item history (`components/squadron/github/`) shows `merged`, `closed`, `reopened`, `review`
+and `ci` rows; the other verbs, and any it doesn't know, show nothing. Review rows carry `has_body`;
+a `commented` review shows only when it's true.
+
 ## Activity feed
 
 `plane/ext/feed.py` serves `GET /api/v1/workspaces/{slug}/activities/`: activity rows across the

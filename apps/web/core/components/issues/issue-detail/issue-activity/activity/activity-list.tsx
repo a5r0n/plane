@@ -33,6 +33,7 @@ import {
 } from "./actions";
 import { IssuePropertyActivity } from "@/components/squadron/properties/activity-property"; // squadron
 import { IssueStepActivity } from "@/components/squadron/steps/activity-step"; // squadron
+import { IssueGithubActivity } from "@/components/squadron/github/activity-github"; // squadron
 
 type TIssueActivityItem = {
   activityId: string;
@@ -90,6 +91,8 @@ export const IssueActivityItem = observer(function IssueActivityItem(props: TIss
       return <IssueStepActivity {...componentDefaultProps} />;
     case "custom_fields": // squadron
       return <IssuePropertyActivity {...componentDefaultProps} />;
+    case "github": // squadron
+      return <IssueGithubActivity {...componentDefaultProps} />;
     case "attachment":
       return <IssueAttachmentActivity {...componentDefaultProps} showIssue={false} />;
     case "archived_at":
