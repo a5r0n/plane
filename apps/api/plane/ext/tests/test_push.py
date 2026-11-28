@@ -350,12 +350,13 @@ def test_first_kind_switched_on_is_sent(item, owner, pilot):
 
 
 @pytest.mark.django_db
-def test_lead_who_created_with_finished_off_gets_the_lead_push(project, item, owner, pilot):
+def test_lead_who_created_with_finished_off_gets_nothing(project, item, owner, pilot):
+    """The lead switch covers only items the lead neither created nor follows."""
     project.project_lead = owner
     project.save()
     subscribe(owner)
     PushSettings.objects.create(user=owner, finished=False)
-    assert [u for u, _ in move(item, pilot, "Done")] == [owner.id]
+    assert move(item, pilot, "Done") == []
 
 
 @pytest.mark.django_db
@@ -530,6 +531,12 @@ def test_subscriptions_are_the_callers_own(workspace, project, owner, pilot):
 
     client_for(pilot).delete(SUBS, {"endpoint": endpoint}, format="json")
     assert not PushSubscription.objects.filter(endpoint=endpoint).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("endpoint", [FCM + "x", "https://jmt17.google.com/fcm/send/x"])
+def test_push_service_endpoints_are_accepted(owner, endpoint):
+    assert client_for(owner).post(SUBS, body(endpoint), format="json").status_code == 204
 
 
 @pytest.mark.django_db

@@ -251,9 +251,9 @@ kinds for all their devices. Each kind is on until switched off (`squadron_ext_p
   assigned), mentioned you in the description or a comment, or commented on an item assigned to you.
 - **Finished** (`finished`): an item you created or follow (assigned, commented, watching) moved to
   a `completed` or `cancelled` state.
-- **Finished in projects I lead** (`lead_finished`): the same move on any item in a project you
-  lead, sent whether or not you follow the item. Shown only to a project lead. If you created or
-  follow the item, the Finished switch is checked first.
+- **Finished in projects I lead** (`lead_finished`): the same move on any other item in a project
+  you lead, one you neither created nor follow. Shown only to a project lead. Items you created or
+  follow stay under the Finished switch alone.
 
 No one gets a push for their own change, and a receiver gets at most one push per change, under
 the first of its kinds they have on, from an active project member's view. The push is `<ID>-<seq> <item name>` and one line ("Ana assigned you",
@@ -272,7 +272,8 @@ the public key), `GET`/`POST`/`DELETE /api/users/me/push/subscriptions/` (a GET 
 endpoints, so the page shows On only when the server holds this browser's for the signed-in user; a
 POST moves an endpoint to the caller, a DELETE removes only the caller's),
 `GET`/`PATCH /api/users/me/push/settings/`. Only `https` endpoints on browser push services
-(`fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.notify.windows.com`, `*.push.apple.com`)
+(`fcm.googleapis.com`, `jmt17.google.com` for Chrome Beta, Dev, Canary and Linux Chromium,
+`*.push.services.mozilla.com`, `*.notify.windows.com`, `*.push.apple.com`)
 with no port, userinfo, backslash or whitespace are accepted, since the server POSTs to them; the
 sender checks again before each send.
 

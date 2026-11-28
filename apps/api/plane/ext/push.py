@@ -26,7 +26,13 @@ FINISHED_GROUPS = ("completed", "cancelled")
 TTL = 24 * 60 * 60
 TIMEOUT = 10
 # browsers' push services; the server POSTs to the endpoint, so no other host is accepted
-PUSH_HOSTS = ("fcm.googleapis.com", "push.services.mozilla.com", "notify.windows.com", "push.apple.com")
+PUSH_HOSTS = (
+    "fcm.googleapis.com",
+    "jmt17.google.com",  # Chrome Beta, Dev, Canary and Linux Chromium
+    "push.services.mozilla.com",
+    "notify.windows.com",
+    "push.apple.com",
+)
 
 
 def vapid():
@@ -120,8 +126,10 @@ def classify(issue, actor_id, activities, mentioned):
                 add(issue.created_by_id, FINISHED, line)
                 for follower in IssueSubscriber.objects.filter(issue=issue).values_list("subscriber_id", flat=True):
                     add(follower, FINISHED, line)
-                # after FINISHED, so a lead who follows uses that switch first
-                add(issue.project.project_lead_id, LEAD_FINISHED, line)
+                # a lead who created or follows is under the Finished switch only
+                lead = str(issue.project.project_lead_id or "")
+                if FINISHED not in (kind for kind, _ in out.get(lead, [])):
+                    add(lead, LEAD_FINISHED, line)
     return out
 
 
