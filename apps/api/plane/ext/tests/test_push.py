@@ -496,10 +496,38 @@ def test_first_sentence_reads_only_the_first_block():
         ("<p>Tabs vs. spaces: tabs. Done.</p>", "Tabs vs. spaces: tabs."),
         ("<p>1. Approve the plan. 2. Merge.</p>", "1. Approve the plan."),
         ("<p>Line one\nstill line one. Next.</p>", "Line one still line one."),
+        ("<p>Two options: 1. Redis. 2. Memory.</p>", "Two options: 1. Redis."),
+        ("<p>We need logs, metrics, etc. The rest can wait.</p>", "We need logs, metrics, etc."),
+        ("<p>Logs, metrics, etc. and more. Then ship.</p>", "Logs, metrics, etc. and more."),
     ],
 )
 def test_first_sentence_skips_abbreviations_list_numbers_and_source_newlines(comment_html, expected):
     assert push.first_sentence(comment_html) == expected
+
+
+def test_a_code_block_keeps_its_lines():
+    assert push.lines("<pre><code>$ make test\nFAILED 3\nFAILED 4</code></pre><p>Fixed.</p>") == [
+        "$ make test",
+        "FAILED 3",
+        "FAILED 4",
+        "Fixed.",
+    ]
+
+
+@pytest.mark.django_db
+def test_a_mention_sits_flush_against_punctuation(pilot):
+    tag = f'<mention-component entity_identifier="{pilot.id}" entity_name="user_mention"></mention-component>'
+    name = pilot.display_name
+    assert push.lines(f"<p>Waiting on {tag}. ({tag}) {tag}, check {tag}'s note.</p>") == [
+        f"Waiting on @{name}. (@{name}) @{name}, check @{name}'s note."
+    ]
+
+
+@pytest.mark.django_db
+def test_a_mention_with_a_malformed_id_reads_someone():
+    bad = "g" * 8 + "-0000-0000-0000-" + "0" * 12
+    tag = f'<mention-component entity_identifier="{bad}" entity_name="user_mention"></mention-component>'
+    assert push.lines(f"<p>Over to {tag}.</p>") == ["Over to @someone."]
 
 
 # ---------------------------------------------------------------- switches, keys, failures

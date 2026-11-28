@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import uuid
 from datetime import timedelta
 from urllib.parse import urlparse
 
@@ -46,6 +47,7 @@ BLOCK = re.compile(r"<\s*/?\s*(p|div|li|h[1-6]|br|blockquote|pre|tr|ul|ol)\b[^>]
 MENTION = re.compile(
     r"<mention-component\b[^>]*\bentity_identifier=[\"']([^\"']+)[\"'][^>]*>(?:\s*</mention-component\s*>)?", re.I
 )
+PRE = re.compile(r"(<pre\b[^>]*>.*?</pre\s*>)", re.I | re.S)
 END = re.compile(r"[.!?]+(?=\s|$)")
 # a period after these doesn't end a sentence
 ABBREVIATIONS = {"e.g", "i.e", "vs", "cf", "etc", "approx"}
@@ -214,15 +216,27 @@ def cut(text, limit=LIMIT):
     return (head[:space] if space > 0 else head).rstrip(" ,;:-") + "…"
 
 
+def user_id(text):
+    try:
+        return str(uuid.UUID(text))
+    except ValueError:
+        return None
+
+
 def lines(comment_html):
     """The comment's text, one entry per paragraph, list item or line break; mentions read @name."""
-    source = " ".join((comment_html or "").split())
-    ids = set(MENTION.findall(source))
+    # source whitespace is one space, except a code block's line breaks
+    source = "".join(
+        part.replace("\n", "<br>") if PRE.fullmatch(part) else " ".join(part.split())
+        for part in PRE.split(comment_html or "")
+    )
+    ids = {user_id(i) for i in MENTION.findall(source)} - {None}
     names = {}
     if ids:
-        valid = [i for i in ids if re.fullmatch(r"[0-9a-fA-F-]{36}", i)]
-        names = {str(pk): name for pk, name in User.objects.filter(pk__in=valid).values_list("id", "display_name")}
-    source = MENTION.sub(lambda m: f" @{html.escape(actor_name_text(names.get(m.group(1), 'someone')))} ", source)
+        names = {str(pk): name for pk, name in User.objects.filter(pk__in=ids).values_list("id", "display_name")}
+    source = MENTION.sub(
+        lambda m: "@" + html.escape(actor_name_text(names.get(user_id(m.group(1)), "someone"))), source
+    )
     text = html.unescape(strip_tags(BLOCK.sub("\n", source)))
     return [" ".join(line.split()) for line in text.split("\n") if line.strip()]
 
@@ -230,10 +244,15 @@ def lines(comment_html):
 def first_sentence(comment_html):
     first = next(iter(lines(comment_html)), "")
     for end in END.finditer(first):
-        before = first[: end.start()].strip()
-        word = before.split()[-1].lstrip("(").lower() if before else ""
-        # "1." opening a numbered line, or an abbreviation
-        if before.isdigit() or word in ABBREVIATIONS:
+        words = first[: end.start()].split()
+        word = words[-1].lstrip("(").lower() if words else ""
+        # a list number opening the line or following a colon
+        if word.isdigit() and (len(words) == 1 or words[-2].endswith(":")):
+            continue
+        # "etc." ends a sentence only before a capital
+        if word == "etc" and not first[end.end() :].lstrip()[:1].isupper():
+            continue
+        if word in ABBREVIATIONS - {"etc"}:
             continue
         return first[: end.end()]
     return first
