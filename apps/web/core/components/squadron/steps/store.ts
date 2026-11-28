@@ -8,7 +8,7 @@ import { action, makeObservable, observable, runInAction } from "mobx";
 // local imports
 import { summarize } from "./helpers";
 import type { TStepsApi } from "./service";
-import type { TStep, TStepInput, TStepSummary } from "./types";
+import type { TStep, TStepAction, TStepInput, TStepSummary } from "./types";
 
 type TRef = { slug: string; projectId: string; issueId: string };
 
@@ -20,7 +20,9 @@ export class StepsStore {
 
   constructor(
     private api: TStepsApi,
-    private onSummary: (issueId: string, summary: TStepSummary | null) => void = () => {}
+    private onSummary: (issueId: string, summary: TStepSummary | null) => void = () => {},
+    // A pressed button can change the item itself (state, assignees, comments).
+    private onItemChanged: (ref: TRef) => Promise<unknown> | void = () => {}
   ) {
     makeObservable(this, {
       stepsByIssue: observable,
@@ -29,6 +31,7 @@ export class StepsStore {
       fetch: action,
       add: action,
       update: action,
+      press: action,
       remove: action,
       reorder: action,
     });
@@ -81,6 +84,24 @@ export class StepsStore {
       issueId,
       (this.stepsByIssue[issueId] ?? []).map((step) => (step.id === stepId ? saved : step))
     );
+    return saved;
+  };
+
+  press = async (ref: TRef, stepId: string, button: TStepAction, note?: string) => {
+    const { slug, projectId, issueId } = ref;
+    const steps = this.stepsByIssue[issueId] ?? [];
+    const next = steps.map((step) =>
+      step.id === stepId ? Object.assign({}, step, { status: button.outcome, note: note ?? "" }) : step
+    );
+    const body = note ? { action: button.label, note } : { action: button.label };
+    const saved = await this.optimistic(issueId, next, () => this.api.update(slug, projectId, issueId, stepId, body));
+    this.set(
+      issueId,
+      (this.stepsByIssue[issueId] ?? []).map((step) => (step.id === stepId ? saved : step))
+    );
+    void Promise.resolve()
+      .then(() => this.onItemChanged(ref))
+      .catch(() => undefined);
     return saved;
   };
 

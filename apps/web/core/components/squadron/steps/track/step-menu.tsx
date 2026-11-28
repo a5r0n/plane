@@ -7,9 +7,9 @@
 import { CustomMenu } from "@plane/ui";
 import { BottomSheet } from "./bottom-sheet";
 import { ACTION_LABELS } from "./actions";
-import type { TStepAction } from "./actions";
+import type { TStepMenuAction } from "./actions";
 
-type Props = { actions: TStepAction[]; onAction: (action: TStepAction) => void };
+type Props = { actions: TStepMenuAction[]; onAction: (action: TStepMenuAction) => void };
 
 export function StepMenu({ actions, onAction }: Props) {
   return (

@@ -4,6 +4,8 @@
 
 """Activity provenance: the request's channel, API token and client headers, carried to issue_activity."""
 
+from contextvars import ContextVar
+
 from celery import current_task
 from crum import get_current_request
 from django.db import transaction
@@ -18,6 +20,7 @@ HEADER = "squadron_provenance"  # celery message header
 SESSION_HEADER = "X-Client-Session"
 AGENT_HEADER = "X-Client-Agent"
 LIMIT = 255
+ORIGIN = ContextVar("squadron_origin", default=None)  # the provenance of the rows being reacted to
 
 
 def from_request(request):
@@ -45,7 +48,7 @@ def from_request(request):
 
 def stamp_provenance(sender=None, headers=None, **kwargs):
     """before_task_publish: stamp issue_activity messages with the current request's provenance."""
-    if sender != TASK or headers is None:
+    if sender != TASK or headers is None or headers.get(HEADER):  # a header already set wins
         return
     try:
         provenance = from_request(get_current_request())
@@ -65,19 +68,29 @@ def task_provenance():
 
 
 def record_provenance(activities, request=None):
-    """Store the provenance of `request` (else the running task's), then let wait steps react; never raises."""
+    """Store the provenance of `request` (else the running task's), then let wait steps react under it."""
     if not activities:
         return
-    _store(activities, request)
-    on_activity(activities)
+    provenance = _store(activities, request)
+    token = ORIGIN.set(provenance)
+    try:
+        on_activity(activities)
+    finally:
+        ORIGIN.reset(token)
+
+
+def current_origin():
+    """The provenance of the rows a wait is reacting to, or None."""
+    return ORIGIN.get()
 
 
 def _store(activities, request):
+    provenance = None
     try:
         with transaction.atomic():  # a savepoint: a failure here must not abort the caller's transaction
             provenance = from_request(request) if request is not None else task_provenance()
             if not provenance:
-                return
+                return provenance
             token = provenance.get("token")
             if token and not APIToken.objects.filter(pk=token).exists():
                 token = None  # deleted between the request and the task
@@ -96,3 +109,4 @@ def _store(activities, request):
             )
     except Exception as e:
         log_exception(e)
+    return provenance

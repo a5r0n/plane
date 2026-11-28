@@ -1,0 +1,505 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+import json
+from unittest import mock
+
+import pytest
+from celery.signals import before_task_publish
+from django.utils import timezone
+
+from plane.bgtasks.issue_activities_task import issue_activity
+from plane.db.models import (
+    IssueActivity,
+    IssueAssignee,
+    IssueComment,
+    IssueRelation,
+    ProjectMember,
+    State,
+    User,
+    WorkspaceMember,
+)
+from plane.ext.effects import config
+from plane.ext.effects import core as effects
+from plane.ext.models import ActivityProvenance, WorkItemStep
+from plane.ext.provenance import record_provenance
+from plane.ext.tests.conftest import make_issue, make_project
+
+AGENT = {"HTTP_X_CLIENT_AGENT": "pilot"}
+
+
+# parsing
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("state=In Progress assign=next", [("state", "In Progress"), ("assign", "next")]),
+        (
+            "comment state=In Progress assign=previous",
+            [("comment", None), ("state", "In Progress"), ("assign", "previous")],
+        ),
+        ("assign=Dana Levi comment", [("assign", "Dana Levi"), ("comment", None)]),
+        ("", []),
+    ],
+)
+def test_parse_effects(text, expected):
+    assert effects.parse_effects(text) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text, error",
+    [
+        ("label=x", "unknown effect 'label=x'"),
+        ("comment loudly", "unknown effect 'loudly'"),
+        ("state=", "state= needs a value"),
+        ("comment=yes", "unknown effect 'comment=yes'"),
+    ],
+)
+def test_parse_effects_refuses(text, error):
+    with pytest.raises(effects.EffectError, match=error):
+        effects.parse_effects(text)
+
+
+@pytest.mark.unit
+def test_parse_actions():
+    assert effects.parse_actions("Approve=done, Request changes=failed, Ship it=done+note") == [
+        {"label": "Approve", "outcome": "done", "note": False},
+        {"label": "Request changes", "outcome": "failed", "note": True},  # failed always asks for a note
+        {"label": "Ship it", "outcome": "done", "note": True},
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "text, error",
+    [
+        ("Approve", "not Label=outcome"),
+        ("Approve=skipped", "outcome must be done or failed"),
+        ("Approve=done+loud", "only \\+note"),
+        ("Go=done, Go=failed", "two actions"),
+    ],
+)
+def test_parse_actions_refuses(text, error):
+    with pytest.raises(effects.EffectError, match=error):
+        effects.parse_actions(text)
+
+
+@pytest.mark.unit
+def test_parse_reads_lines_and_leaves_prose():
+    detail = "Check the plan.\non main: run the tests\nactions: Approve=done\non done: assign=next\nOn failed: shout"
+    assert effects.parse(detail) == {
+        "actions": [{"label": "Approve", "outcome": "done", "note": False}],
+        "done": [("assign", "next")],
+    }
+    with pytest.raises(effects.EffectError, match="unknown outcome"):
+        effects.parse("on skipped: state=Todo")
+    with pytest.raises(effects.EffectError, match="one on done line"):
+        effects.parse("on done: comment\non done: assign=next")
+
+
+@pytest.mark.unit
+def test_finishes():
+    old = [{"id": "a", "status": "pending"}, {"id": "b", "status": "failed"}, {"id": "c", "status": "pending"}]
+    new = [{"id": "a", "status": "done"}, {"id": "b", "status": "done"}, {"id": "c", "status": "skipped"}]
+    assert effects.finishes(old, new) == [("a", "done"), ("b", "done")]
+    assert effects.finishes({"id": "a", "status": "failed"}, {"id": "a", "status": "failed"}) == []
+    assert effects.finishes({"id": "a", "status": "done"}, {"id": "a", "status": "pending"}) == []
+    assert effects.finishes(None, {"id": "a", "status": "done"}) == []  # created done is not a finish
+
+
+# fixtures
+
+
+@pytest.fixture
+def project(db, workspace, create_user):
+    project = make_project(workspace, create_user, "Effects", "FX")
+    for name, group in (("In Progress", "started"), ("In Review", "started"), ("On Hold", "backlog")):
+        State.objects.create(name=name, project=project, workspace=workspace, group=group)
+    State.objects.create(name="Done", project=project, workspace=workspace, group="completed")
+    State.objects.create(name="Cancelled", project=project, workspace=workspace, group="cancelled")
+    return project
+
+
+def state(project, name):
+    return State.objects.get(project=project, name=name)
+
+
+@pytest.fixture
+def agent(project):
+    user = User.objects.create(email="agent@example.com", display_name="pilot-bot", username="pilot-bot")
+    WorkspaceMember.objects.create(workspace=project.workspace, member=user, role=15)
+    ProjectMember.objects.create(project=project, member=user, role=15, is_active=True)
+    return user
+
+
+@pytest.fixture
+def item(project, create_user):
+    issue = make_issue(project, "Ship it", state=state(project, "In Review"))
+    IssueAssignee.objects.create(issue=issue, assignee=create_user, project=project, workspace=project.workspace)
+    return issue
+
+
+@pytest.fixture
+def people(tmp_path, monkeypatch, create_user):
+    """Defaults on: the test user is the one configured person."""
+
+    def write(**extra):
+        path = tmp_path / "effects.json"
+        path.write_text(json.dumps({"people": [str(create_user.id)], **extra}))
+        monkeypatch.setenv(config.ENV, str(path))
+        config._load.cache_clear()
+
+    write()
+    yield write
+    config._load.cache_clear()
+
+
+@pytest.fixture
+def tasks():
+    """issue_activity runs for real, through the publish handler, as a worker would run it."""
+    sent = []
+
+    def publish(*args, kwargs=None, headers=None, **options):
+        headers = dict(headers or {})
+        before_task_publish.send(sender=issue_activity.name, headers=headers, body=None)
+        sent.append((kwargs, headers))
+        issue_activity.apply(kwargs=kwargs, headers=headers)
+
+    with (
+        mock.patch.object(issue_activity, "apply_async", side_effect=publish),
+        mock.patch("plane.ext.steps.webhook_activity.delay"),
+    ):
+        yield sent
+
+
+@pytest.fixture
+def client(clients, tasks):
+    return clients.api_key
+
+
+def steps_url(issue, tail=""):
+    return f"/api/v1/workspaces/{issue.workspace.slug}/projects/{issue.project_id}/work-items/{issue.id}/steps/{tail}"
+
+
+def set_path(client, issue, steps, **headers):
+    return client.post(steps_url(issue, "set-path/"), {"steps": steps}, format="json", **headers)
+
+
+def path(issue):
+    return list(WorkItemStep.objects.filter(issue=issue).order_by(*WorkItemStep.ORDER))
+
+
+def assignees(issue):
+    return sorted(str(i) for i in IssueAssignee.objects.filter(issue=issue).values_list("assignee_id", flat=True))
+
+
+def fresh(issue):
+    issue.refresh_from_db()
+    return issue
+
+
+def approval_path(client, item, owner, agent, **first):
+    response = set_path(
+        client,
+        item,
+        [
+            {"title": "Plan", "actor": str(agent.id), "status": "done"},
+            {"title": "Approve plan", "actor": str(owner.id), **first},
+            {"title": "Build", "actor": str(agent.id)},
+        ],
+    )
+    assert response.status_code == 200, response.data
+    return path(item)
+
+
+def press(client, item, step, **body):
+    return client.patch(steps_url(item, f"{step.id}/"), body, format="json")
+
+
+def rows(item, field):
+    return IssueActivity.objects.filter(issue=item, field=field).order_by("created_at")
+
+
+# validation on write
+
+
+@pytest.mark.django_db
+class TestValidation:
+    @pytest.mark.parametrize(
+        "detail, error",
+        [
+            ("on done: label=x", "unknown effect"),
+            ("on done: state=Shipping", "no such state"),
+            ("on failed: assign=nobody-here", "not next, previous or a member"),
+            ("on maybe: state=Done", "unknown outcome"),
+            ("actions: Approve=skipped", "outcome must be done or failed"),
+        ],
+    )
+    def test_bad_lines_are_refused(self, client, item, detail, error):
+        response = client.post(steps_url(item), {"title": "x", "detail": detail}, format="json")
+        assert response.status_code == 400
+        assert error in json.dumps(response.data)
+
+    def test_good_lines_by_name_and_member(self, client, item, agent):
+        detail = "actions: Ship=done+note\non done: state=in progress assign=pilot-bot comment"
+        response = client.post(steps_url(item), {"title": "x", "detail": detail}, format="json")
+        assert response.status_code == 201, response.data
+        assert response.data["actions"] == [{"label": "Ship", "outcome": "done", "note": True}]
+
+    def test_a_resent_bad_detail_is_kept(self, client, item):
+        step = WorkItemStep.objects.create(
+            issue=item, project=item.project, workspace=item.workspace, title="old", detail="on done: state=Gone"
+        )
+        response = set_path(client, item, [{"id": str(step.id), "title": "old", "detail": "on done: state=Gone"}])
+        assert response.status_code == 200, response.data
+
+    def test_set_path_refuses_a_bad_entry(self, client, item):
+        response = set_path(client, item, [{"title": "a"}, {"title": "b", "detail": "on done: state=Nope"}])
+        assert response.status_code == 400
+        assert "1" in response.data["steps"]
+
+
+# buttons and defaults
+
+
+@pytest.mark.django_db
+class TestActions:
+    def test_no_lines_no_people_no_buttons(self, client, item, create_user):
+        response = client.post(steps_url(item), {"title": "x", "actor": str(create_user.id)}, format="json")
+        assert response.data["actions"] == []
+
+    def test_defaults_for_a_person(self, client, item, create_user, agent, people):
+        steps = client.get(steps_url(item)).data
+        assert steps == []
+        mine = client.post(steps_url(item), {"title": "Approve", "actor": str(create_user.id)}, format="json").data
+        theirs = client.post(steps_url(item), {"title": "Build", "actor": str(agent.id)}, format="json").data
+        assert [a["label"] for a in mine["actions"]] == ["Approve", "Request changes"]
+        assert theirs["actions"] == []
+
+    def test_own_line_overrides_the_default(self, client, item, create_user, people):
+        body = {"title": "Merge", "actor": str(create_user.id), "detail": "actions: Merge it=done"}
+        data = client.post(steps_url(item), body, format="json").data
+        assert data["actions"] == [{"label": "Merge it", "outcome": "done", "note": False}]
+
+    def test_item_read_carries_actions(self, client, item, create_user, people):
+        client.post(steps_url(item), {"title": "Approve", "actor": str(create_user.id)}, format="json")
+        url = f"/api/v1/workspaces/{item.workspace.slug}/projects/{item.project_id}/work-items/{item.id}/"
+        data = client.get(url, {"fields": "current_step"}).data
+        assert [a["label"] for a in data["current_step"]["actions"]] == ["Approve", "Request changes"]
+
+    def test_unknown_button_and_missing_note(self, client, item, create_user, agent, people):
+        step = approval_path(client, item, create_user, agent)[1]
+        response = press(client, item, step, action="Merge")
+        assert response.status_code == 400 and "action" in response.data
+        response = press(client, item, step, action="Request changes")
+        assert response.status_code == 400 and "note" in response.data
+        assert path(item)[1].status == "pending"
+
+
+# effects on each kind of finish
+
+
+@pytest.mark.django_db(transaction=False)
+class TestEffects:
+    def test_approve_moves_the_item_on(
+        self, client, item, project, create_user, agent, people, django_capture_on_commit_callbacks
+    ):
+        step = approval_path(client, item, create_user, agent)[1]
+        with django_capture_on_commit_callbacks(execute=True):
+            response = press(client, item, step, action="Approve")
+        assert response.status_code == 200, response.data
+        assert response.data["status"] == "done"
+        assert fresh(item).state.name == "In Progress"
+        assert assignees(item) == [str(agent.id)]
+        state_row = rows(item, "state").get()
+        assert (state_row.actor_id, state_row.new_value) == (create_user.id, "In Progress")
+        assert rows(item, "assignees").filter(new_value="pilot-bot").exists()
+        prov = ActivityProvenance.objects.get(activity=state_row)
+        assert prov.client_agent == "effect:button:Approve"
+        assert rows(item, "step").count() == 2  # set-path, then the press
+
+    def test_request_changes_comments_and_goes_back(
+        self, client, item, create_user, agent, people, django_capture_on_commit_callbacks
+    ):
+        step = approval_path(client, item, create_user, agent)[1]
+        with django_capture_on_commit_callbacks(execute=True):
+            press(client, item, step, action="Request changes", note="Split the migration out")
+        assert path(item)[1].status == "failed"
+        comment = IssueComment.objects.get(issue=item)
+        assert comment.actor_id == create_user.id
+        assert "Split the migration out" in comment.comment_html
+        assert rows(item, "comment").get().actor_id == create_user.id
+        assert fresh(item).state.name == "In Progress"
+        assert assignees(item) == [str(agent.id)]  # previous: the Plan step's actor
+
+    def test_an_agent_finish_runs_the_step_lines(self, client, item, agent, django_capture_on_commit_callbacks):
+        set_path(client, item, [{"title": "Build", "detail": "on done: state=Done assign=pilot-bot"}])
+        step = path(item)[0]
+        with django_capture_on_commit_callbacks(execute=True):
+            client.patch(steps_url(item, f"{step.id}/"), {"status": "done"}, format="json", **AGENT)
+        assert fresh(item).state.name == "Done"
+        assert assignees(item) == [str(agent.id)]  # the guard is read once, before the first effect
+        prov = ActivityProvenance.objects.get(activity=rows(item, "state").get())
+        assert prov.client_agent == "effect:pilot"
+
+    def test_a_wait_finish_runs_its_effects(self, client, item, project, agent, django_capture_on_commit_callbacks):
+        blocker = make_issue(project, "blocker", state=state(project, "Done"))
+        IssueRelation.objects.create(
+            issue=item, related_issue=blocker, relation_type="blocked_by", project=project, workspace=item.workspace
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            set_path(client, item, [{"title": "children", "detail": "wait: children\non done: assign=pilot-bot"}])
+        assert path(item)[0].status == "done"
+        assert assignees(item) == [str(agent.id)]
+        prov = ActivityProvenance.objects.get(activity=rows(item, "assignees").filter(new_value="pilot-bot").get())
+        assert prov.client_agent == "effect:wait:children"
+
+    def test_steps_without_lines_change_nothing(
+        self, client, item, create_user, tasks, django_capture_on_commit_callbacks
+    ):
+        set_path(client, item, [{"title": "Build", "actor": str(create_user.id)}])
+        step = path(item)[0]
+        with django_capture_on_commit_callbacks(execute=True):
+            client.patch(steps_url(item, f"{step.id}/"), {"status": "done"}, format="json")
+        assert tasks == []
+        assert fresh(item).state.name == "In Review"
+        assert rows(item, "state").count() == 0
+
+    @pytest.mark.parametrize("held", ["On Hold", "Done", "Cancelled"])
+    def test_held_items_are_never_changed(
+        self, client, item, project, create_user, agent, people, held, django_capture_on_commit_callbacks
+    ):
+        step = approval_path(client, item, create_user, agent)[1]
+        item.state = state(project, held)
+        item.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            response = press(client, item, step, action="Approve")
+        assert response.data["status"] == "done"  # the step still finishes
+        assert fresh(item).state.name == held
+        assert assignees(item) == [str(create_user.id)]
+
+    def test_a_failing_effect_keeps_the_finish_and_the_rest(
+        self, client, item, project, agent, django_capture_on_commit_callbacks
+    ):
+        set_path(client, item, [{"title": "Build", "detail": "on done: state=In Progress assign=pilot-bot"}])
+        step = path(item)[0]
+        with mock.patch("plane.ext.effects.plugins.State.apply", side_effect=RuntimeError("boom")):
+            with django_capture_on_commit_callbacks(execute=True):
+                response = client.patch(steps_url(item, f"{step.id}/"), {"status": "done"}, format="json")
+        assert response.status_code == 200
+        assert path(item)[0].status == "done"
+        assert fresh(item).state.name == "In Review"
+        assert assignees(item) == [str(agent.id)]
+
+    def test_a_state_gone_since_the_write_is_skipped(
+        self, client, item, project, agent, django_capture_on_commit_callbacks
+    ):
+        set_path(client, item, [{"title": "Build", "detail": "on done: state=On Hold assign=pilot-bot"}])
+        state(project, "On Hold").delete()
+        step = path(item)[0]
+        with django_capture_on_commit_callbacks(execute=True):
+            client.patch(steps_url(item, f"{step.id}/"), {"status": "done"}, format="json")
+        assert assignees(item) == [str(agent.id)]
+
+    def test_no_next_actor_skips_assign(self, client, item, create_user, django_capture_on_commit_callbacks):
+        set_path(client, item, [{"title": "Last", "detail": "on done: assign=next"}])
+        step = path(item)[0]
+        with django_capture_on_commit_callbacks(execute=True):
+            client.patch(steps_url(item, f"{step.id}/"), {"status": "done"}, format="json")
+        assert assignees(item) == [str(create_user.id)]
+
+    def test_a_retry_is_not_a_finish(self, client, item, agent, create_user, django_capture_on_commit_callbacks):
+        set_path(
+            client, item, [{"title": "Build", "status": "failed", "note": "x", "detail": "on failed: assign=pilot-bot"}]
+        )
+        step = path(item)[0]
+        with django_capture_on_commit_callbacks(execute=True):
+            client.patch(steps_url(item, f"{step.id}/"), {"status": "pending"}, format="json")
+            client.patch(steps_url(item, f"{step.id}/"), {"note": "y"}, format="json")
+        assert assignees(item) == [str(create_user.id)]
+
+
+# chains
+
+
+def umbrella(client, project, child):
+    parent = make_issue(project, "Umbrella", state=state(project, "In Progress"))
+    IssueRelation.objects.create(
+        issue=parent, related_issue=child, relation_type="blocked_by", project=project, workspace=project.workspace
+    )
+    set_path(client, parent, [{"title": "children", "detail": "wait: children\non done: assign=pilot-bot"}])
+    return parent
+
+
+@pytest.mark.django_db
+class TestChains:
+    def test_an_effect_finishes_a_parent_wait_and_its_effects_run(
+        self, client, item, project, agent, people, django_capture_on_commit_callbacks
+    ):
+        parent = umbrella(client, project, item)
+        set_path(client, item, [{"title": "Ship", "detail": "on done: state=Done"}])
+        step = path(item)[0]
+        with django_capture_on_commit_callbacks(execute=True):
+            client.patch(steps_url(item, f"{step.id}/"), {"status": "done"}, format="json")
+        assert fresh(item).state.name == "Done"
+        assert path(parent)[0].status == "done"
+        assert assignees(parent) == [str(agent.id)]
+        row = rows(parent, "assignees").filter(new_value="pilot-bot").get()
+        assert ActivityProvenance.objects.get(activity=row).client_agent == "effect:wait:children"
+
+    def test_the_hop_cap_stops_the_ripple(
+        self, client, item, project, agent, people, django_capture_on_commit_callbacks
+    ):
+        people(max_hops=1)
+        parent = umbrella(client, project, item)
+        set_path(client, item, [{"title": "Ship", "detail": "on done: state=Done"}])
+        step = path(item)[0]
+        with django_capture_on_commit_callbacks(execute=True):
+            client.patch(steps_url(item, f"{step.id}/"), {"status": "done"}, format="json")
+        assert fresh(item).state.name == "Done"  # hop 0 ran
+        assert path(parent)[0].status == "done"  # the wait still finishes
+        assert assignees(parent) == []  # its effects were one hop too deep
+
+    def test_the_header_carries_the_hop(self, client, item, tasks, django_capture_on_commit_callbacks):
+        set_path(client, item, [{"title": "Ship", "detail": "on done: state=Done"}])
+        step = path(item)[0]
+        with django_capture_on_commit_callbacks(execute=True):
+            client.patch(steps_url(item, f"{step.id}/"), {"status": "done"}, format="json", **AGENT)
+        ((kwargs, headers),) = tasks
+        assert headers["squadron_provenance"]["hop"] == 1
+        assert headers["squadron_provenance"]["agent"] == "effect:pilot"
+
+
+@pytest.mark.django_db
+def test_a_task_row_at_the_cap_runs_no_effects(item, project, agent, people):
+    """Rows carrying hop 5 from the header: a wait they finish runs no effects."""
+    people(max_hops=5)
+    WorkItemStep.objects.create(
+        issue=item,
+        project=project,
+        workspace=item.workspace,
+        title="children",
+        detail="wait: children\non done: assign=pilot-bot",
+        sort_order=1000,
+    )
+    blocker = make_issue(project, "b", state=state(project, "Done"))
+    IssueRelation.objects.create(
+        issue=item, related_issue=blocker, relation_type="blocked_by", project=project, workspace=item.workspace
+    )
+    row = IssueActivity.objects.create(
+        issue=item,
+        project=project,
+        workspace=item.workspace,
+        field="blocked_by",
+        verb="updated",
+        epoch=int(timezone.now().timestamp()),
+    )
+    header = {"channel": "api", "token": None, "session": "", "agent": "effect:x", "hop": 5}
+    with mock.patch("plane.ext.provenance.task_provenance", return_value=header):
+        record_provenance([row])
+    assert path(item)[0].status == "done"
+    assert str(agent.id) not in assignees(item)

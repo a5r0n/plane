@@ -58,6 +58,53 @@ describe("StepsStore", () => {
     expect(onSummary).toHaveBeenLastCalledWith("i1", expect.objectContaining({ done: 0, total: 2 }));
   });
 
+  it("presses a button: sends the label (and note), keeps the server's step, then refetches the item", async () => {
+    const a = step();
+    const saved = { ...a, status: "failed" as const, note: "nope" };
+    const update = vi.fn().mockResolvedValue(saved);
+    const onItemChanged = vi.fn();
+    const store = new StepsStore(api({ list: vi.fn().mockResolvedValue([a]), update }), undefined, onItemChanged);
+    await store.fetch(ref);
+    const pending = store.press(ref, a.id, { label: "Reject", outcome: "failed", note: true }, "nope");
+    expect(store.steps("i1")?.[0].status).toBe("failed");
+    await pending;
+    expect(update).toHaveBeenCalledWith("acme", "p1", "i1", a.id, { action: "Reject", note: "nope" });
+    expect(store.steps("i1")?.[0]).toEqual(saved);
+    await vi.waitFor(() => expect(onItemChanged).toHaveBeenCalledWith(ref));
+
+    await store.press(ref, a.id, { label: "Approve", outcome: "done", note: false });
+    expect(update).toHaveBeenLastCalledWith("acme", "p1", "i1", a.id, { action: "Approve" });
+  });
+
+  it("rolls back a refused press and doesn't refetch", async () => {
+    const a = step();
+    const onItemChanged = vi.fn();
+    const store = new StepsStore(
+      api({ list: vi.fn().mockResolvedValue([a]), update: vi.fn().mockRejectedValue({ action: ["no button"] }) }),
+      undefined,
+      onItemChanged
+    );
+    await store.fetch(ref);
+    await expect(store.press(ref, a.id, { label: "X", outcome: "done", note: false })).rejects.toEqual({
+      action: ["no button"],
+    });
+    expect(store.steps("i1")?.[0].status).toBe("pending");
+    await Promise.resolve();
+    expect(onItemChanged).not.toHaveBeenCalled();
+  });
+
+  it("a failing refetch doesn't fail the press", async () => {
+    const a = step();
+    const saved = { ...a, status: "done" as const };
+    const store = new StepsStore(
+      api({ list: vi.fn().mockResolvedValue([a]), update: vi.fn().mockResolvedValue(saved) }),
+      undefined,
+      vi.fn().mockRejectedValue(new Error("offline"))
+    );
+    await store.fetch(ref);
+    await expect(store.press(ref, a.id, { label: "Ok", outcome: "done", note: false })).resolves.toEqual(saved);
+  });
+
   it("inserts a new step at its position", async () => {
     const [a, b] = [step(), step()];
     const added = step({ title: "middle" });

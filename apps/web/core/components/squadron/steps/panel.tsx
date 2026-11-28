@@ -56,11 +56,16 @@ export const StepsPanel = observer(function StepsPanel({ workspaceSlug, projectI
   if (!steps || (steps.length === 0 && !adding)) return null;
 
   const report = (promise: Promise<unknown>) =>
-    promise.catch((error: { error?: string; detail?: string } | undefined) =>
+    promise.catch((error: { error?: string; detail?: string; action?: string[]; note?: string[] } | undefined) =>
       setToast({
         type: TOAST_TYPE.ERROR,
         title: "Step not saved",
-        message: error?.error ?? error?.detail ?? "Something went wrong. Please try again.",
+        message:
+          error?.error ??
+          error?.detail ??
+          error?.action?.[0] ??
+          error?.note?.[0] ??
+          "Something went wrong. Please try again.",
       })
     );
   const handlers: TStepHandlers = {
@@ -68,6 +73,7 @@ export const StepsPanel = observer(function StepsPanel({ workspaceSlug, projectI
     update: (stepId, data) => report(store.update(ref, stepId, data)),
     remove: (stepId) => report(store.remove(ref, stepId)),
     reorder: (next) => report(store.reorder(ref, next)),
+    press: (stepId, action, note) => report(store.press(ref, stepId, action, note)),
   };
   const actorOf = (id: string | null): TActor | undefined => {
     const user = id ? getUserDetails(id) : undefined;
@@ -133,6 +139,7 @@ export const StepsPanel = observer(function StepsPanel({ workspaceSlug, projectI
           step={current}
           onFinish={(status, note) => void handlers.update(current.id, note ? { status, note } : { status })}
           onRetry={() => void handlers.update(current.id, { status: "pending", note: "" })}
+          onAction={(action, note) => void handlers.press(current.id, action, note)}
         />
       )}
     </>

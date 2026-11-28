@@ -6,6 +6,9 @@
 
 export type TStepStatus = "pending" | "done" | "failed" | "skipped";
 
+// A button on a step: pressing it finishes the step with outcome; note asks for one first.
+export type TStepAction = { label: string; outcome: "done" | "failed"; note: boolean };
+
 export type TStep = {
   id: string;
   issue: string;
@@ -18,9 +21,12 @@ export type TStep = {
   not_before: string | null;
   created_at: string;
   updated_at: string;
+  actions: TStepAction[];
 };
 
-export type TStepInput = Partial<Pick<TStep, "title" | "detail" | "actor" | "status" | "note" | "not_before">>;
+export type TStepInput = Partial<Pick<TStep, "title" | "detail" | "actor" | "status" | "note" | "not_before">> & {
+  action?: string;
+};
 
 export type TCurrentStep = Pick<TStep, "id" | "title" | "status" | "not_before" | "actor">;
 

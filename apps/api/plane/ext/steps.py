@@ -19,9 +19,10 @@ from plane.api.views.issue import IssueDetailAPIEndpoint, WorkspaceIssueAPIEndpo
 from plane.app.permissions import ProjectEntityPermission
 from plane.bgtasks.webhook_task import webhook_activity
 from plane.db.models import Issue, IssueActivity, Workspace, WorkspaceMember
+from plane.ext.effects import core as effects
 from plane.ext.epics.routes import CYCLE, MODULE, P, W
 from plane.ext.models import ActivityProvenance, WorkItemStep
-from plane.ext.provenance import record_provenance
+from plane.ext.provenance import AGENT_HEADER, current_origin, from_request, record_provenance
 from plane.ext.properties import CustomFieldsMixin
 from plane.ext.rows import issue_rows
 from plane.ext.session import Session
@@ -55,6 +56,18 @@ class StepSerializer(serializers.ModelSerializer):
         read_only_fields = ("id", "issue", "sort_order", "created_at", "updated_at", "created_by", "updated_by")
 
 
+class StepReadSerializer(StepSerializer):
+    """A step as callers read it: with its buttons, the defaults applied."""
+
+    actions = serializers.SerializerMethodField()
+
+    class Meta(StepSerializer.Meta):
+        fields = StepSerializer.Meta.fields + ("actions",)
+
+    def get_actions(self, step):
+        return effects.actions_of(step.detail, step.actor_id)
+
+
 class StepInputSerializer(serializers.ModelSerializer):
     """What a caller may write; the actor must be an active member of the item's workspace."""
 
@@ -77,7 +90,8 @@ class StepInputSerializer(serializers.ModelSerializer):
             return value
         try:
             waits.validate(value)
-        except waits.WaitError as exc:
+            effects.validate(value, self.context.get("project_id"))
+        except (waits.WaitError, effects.EffectError) as exc:
             raise serializers.ValidationError(str(exc)) from None
         return value
 
@@ -99,6 +113,14 @@ def path_data(issue_id):
     return plain(StepSerializer(ordered(issue_id), many=True).data)
 
 
+def step_read(step):
+    return plain(StepReadSerializer(step).data)
+
+
+def path_read(issue_id):
+    return plain(StepReadSerializer(ordered(issue_id), many=True).data)
+
+
 def same_path(old, new):
     """False when the path's steps, order or content changed; save() alone moves updated_at."""
     stamp = ("updated_at", "updated_by", "sort_order")
@@ -118,7 +140,7 @@ def steps_for(issue_ids):
     """issue id -> {"steps": [...], "current_step": step or None}."""
     by_issue = {str(issue_id): [] for issue_id in issue_ids}
     rows = WorkItemStep.objects.filter(issue_id__in=list(issue_ids)).order_by("issue_id", *WorkItemStep.ORDER)
-    for row in plain(StepSerializer(rows, many=True).data):
+    for row in plain(StepReadSerializer(rows, many=True).data):
         by_issue[str(row["issue"])].append(row)
     return {key: {"steps": steps, "current_step": current_of(steps)} for key, steps in by_issue.items()}
 
@@ -222,11 +244,20 @@ def _after(issue, actor_id, verb, old_value, new_value, step_id, slug, origin, n
     )
 
 
-def record(request, issue, verb, comment, old_value, new_value, step_id=None):
+def run_effects(issue, old_value, new_value, actor_id, cause, origin):
+    """The effects of every step this write finished, in path order."""
+    for step_id, outcome in effects.finishes(old_value, new_value):
+        effects.run(issue.id, step_id, outcome, actor_id, cause, origin)
+
+
+def record(request, issue, verb, comment, old_value, new_value, step_id=None, cause=None):
     """One activity row and an updated_at bump in this transaction; the issue webhook after commit."""
     activity, now = _row(issue, request.user.id, verb, comment, old_value, new_value, step_id)
     slug, origin = request.parser_context["kwargs"]["slug"], base_host(request=request, is_app=True)
     _after(issue, request.user.id, verb, old_value, new_value, step_id, slug, origin, now)
+    provenance = from_request(request) or {}
+    cause = cause or request.headers.get(AGENT_HEADER) or provenance.get("channel") or "app"
+    run_effects(issue, old_value, new_value, request.user.id, cause, provenance)  # before the waits this row starts
     record_provenance([activity], request)  # last: a wait it finishes writes after this row
 
 
@@ -250,6 +281,7 @@ def write_step(issue, step, data, actor_id, agent):
     )
     slug = Workspace.objects.values_list("slug", flat=True).get(pk=issue.workspace_id)
     _after(issue, sender, "updated", old, new, step_id, slug, base_host(request=None, is_app=True), now)
+    run_effects(issue, old, new, actor_id, agent, current_origin())
 
 
 def _error(message, code=status.HTTP_400_BAD_REQUEST):
@@ -266,7 +298,7 @@ class StepBase(BaseAPIView):
         return queryset.first()
 
     def input(self, issue, data, partial=False, detail=None):
-        context = {"workspace_id": issue.workspace_id, "detail": detail}
+        context = {"workspace_id": issue.workspace_id, "project_id": issue.project_id, "detail": detail}
         serializer = StepInputSerializer(data=data, partial=partial, context=context)
         serializer.is_valid(raise_exception=True)
         return dict(serializer.validated_data)
@@ -276,7 +308,7 @@ class StepListCreateEndpoint(StepBase):
     def get(self, request, slug, project_id, issue_id):
         if self.get_issue(slug, project_id, issue_id) is None:
             return _error("Work item not found", status.HTTP_404_NOT_FOUND)
-        return Response(path_data(issue_id))
+        return Response(path_read(issue_id))
 
     @transaction.atomic
     def post(self, request, slug, project_id, issue_id):
@@ -297,7 +329,22 @@ class StepListCreateEndpoint(StepBase):
         new = step_data(step)
         record(request, issue, "created", f"added step {step.title!r}", None, new, step_id=str(step.id))
         step.refresh_from_db()  # a wait may have finished it
-        return Response(step_data(step), status=status.HTTP_201_CREATED)
+        return Response(step_read(step), status=status.HTTP_201_CREATED)
+
+
+def press(step, body):
+    """A button press {"action", "note"} as the step write it stands for, and its cause."""
+    label = body.get("action")
+    found = next((a for a in effects.actions_of(step.detail, step.actor_id) if a["label"] == label), None)
+    if found is None:
+        raise serializers.ValidationError({"action": [f"no button {label!r} on this step"]})
+    note = body.get("note") or ""
+    if found["note"] and not str(note).strip():
+        raise serializers.ValidationError({"note": [f"{label!r} needs a note"]})
+    data = {"status": found["outcome"]}
+    if note:
+        data["note"] = note
+    return data, f"button:{label}"
 
 
 class StepDetailEndpoint(StepBase):
@@ -308,7 +355,7 @@ class StepDetailEndpoint(StepBase):
         step = self.get_issue(slug, project_id, issue_id) and self.get_step(issue_id, step_id)
         if not step:
             return _error("Step not found", status.HTTP_404_NOT_FOUND)
-        return Response(step_data(step))
+        return Response(step_read(step))
 
     @transaction.atomic
     def patch(self, request, slug, project_id, issue_id, step_id):
@@ -316,7 +363,13 @@ class StepDetailEndpoint(StepBase):
         step = issue and self.get_step(issue_id, step_id)
         if not step:
             return _error("Step not found", status.HTTP_404_NOT_FOUND)
-        data = self.input(issue, request.data, partial=True, detail=step.detail)
+        body, cause = request.data, None
+        if "action" in body:
+            try:
+                body, cause = press(step, body)
+            except serializers.ValidationError as exc:
+                return Response(exc.detail, status=status.HTTP_400_BAD_REQUEST)
+        data = self.input(issue, body, partial=True, detail=step.detail)
         old = step_data(step)
         apply_fields(step, data)
         step.save()
@@ -324,9 +377,9 @@ class StepDetailEndpoint(StepBase):
         changed = [key for key in StepInputSerializer.Meta.fields if old.get(key) != new.get(key)]
         if changed:
             comment = f"updated step {step.title!r}: {', '.join(changed)}"
-            record(request, issue, "updated", comment, old, new, step_id=str(step.id))
+            record(request, issue, "updated", comment, old, new, step_id=str(step.id), cause=cause)
             step.refresh_from_db()  # a wait may have finished it
-        return Response(step_data(step))
+        return Response(step_read(step))
 
     @transaction.atomic
     def delete(self, request, slug, project_id, issue_id, step_id):
@@ -380,7 +433,11 @@ class StepSetPathEndpoint(StepBase):
         for index, entry in enumerate(entries):
             fields = {key: value for key, value in entry.items() if key != "id"}
             known = existing.get(str(uuid.UUID(str(entry["id"])))) if entry.get("id") is not None else None
-            context = {"workspace_id": issue.workspace_id, "detail": known.detail if known else None}
+            context = {
+                "workspace_id": issue.workspace_id,
+                "project_id": issue.project_id,
+                "detail": known.detail if known else None,
+            }
             serializer = StepInputSerializer(data=fields, partial=known is not None, context=context)
             if not serializer.is_valid():
                 return Response({"steps": {str(index): serializer.errors}}, status=status.HTTP_400_BAD_REQUEST)
@@ -405,7 +462,7 @@ class StepSetPathEndpoint(StepBase):
         new = path_data(issue_id)
         if not same_path(old, new):
             record(request, issue, "updated", f"set the path ({len(new)} steps)", old, new)
-        return Response(path_data(issue_id))  # a wait may have finished a step
+        return Response(path_read(issue_id))  # a wait may have finished a step
 
 
 class StepReorderEndpoint(StepBase):
@@ -428,7 +485,7 @@ class StepReorderEndpoint(StepBase):
         new = path_data(issue_id)
         if [s["id"] for s in old] != [s["id"] for s in new]:
             record(request, issue, "updated", "reordered the path", old, new)
-        return Response(path_data(issue_id))  # a wait may have finished a step
+        return Response(path_read(issue_id))  # a wait may have finished a step
 
 
 class StepFieldsMixin:
