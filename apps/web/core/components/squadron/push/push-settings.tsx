@@ -56,7 +56,7 @@ export function PushSettings({ api = defaultApi }: { api?: TPushApi }) {
     const load = async () => {
       try {
         const next = await api.config();
-        const [kinds, here] = next.enabled ? await Promise.all([api.settings(), pushStatus()]) : [null, null];
+        const [kinds, here] = next.enabled ? await Promise.all([api.settings(), pushStatus(api)]) : [null, null];
         if (!live) return;
         setConfig(next);
         setSettings(kinds);

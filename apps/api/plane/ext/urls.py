@@ -143,7 +143,7 @@ urlpatterns = [
     path("users/me/push/config/", ConfigEndpoint.as_view(http_method_names=["get"]), name="squadron-push-config"),
     path(
         "users/me/push/subscriptions/",
-        SubscriptionEndpoint.as_view(http_method_names=["post", "delete"]),
+        SubscriptionEndpoint.as_view(http_method_names=["get", "post", "delete"]),
         name="squadron-push-subscriptions",
     ),
     path(

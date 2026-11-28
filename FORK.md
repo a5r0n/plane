@@ -253,10 +253,10 @@ kinds for all their devices. Each kind is on until switched off (`squadron_ext_p
   a `completed` or `cancelled` state.
 - **Finished in projects I lead** (`lead_finished`): the same move on any item in a project you
   lead, sent whether or not you follow the item. Shown only to a project lead. If you created or
-  follow the item, the Finished switch applies instead.
+  follow the item, the Finished switch is checked first.
 
-No one gets a push for their own change, and a receiver gets at most one push per change, from an
-active project member's view. The push is `<ID>-<seq> <item name>` and one line ("Ana assigned you",
+No one gets a push for their own change, and a receiver gets at most one push per change, under
+the first of its kinds they have on, from an active project member's view. The push is `<ID>-<seq> <item name>` and one line ("Ana assigned you",
 "Ana moved it to Done"); it never carries the description or a comment. Its tag is the item, and
 tapping it opens the item.
 
@@ -264,13 +264,17 @@ How it's sent (`plane/ext/push.py`): after `notifications` saves the inbox rows,
 log) calls `enqueue`, which only queues `send_push` and never raises. `send_push` works out the
 receivers from the change's activities and the mention rows, then sends with `pywebpush` to each of
 their subscriptions (`squadron_ext_push_subscriptions`, migration `0004`). A `404` or `410` from the
-push service deletes that subscription. Logs name only the push service host.
+push service deletes that subscription; a redirect is not followed and counts as a failure. Logs
+name only the push service host.
 
 The routes (`plane/ext/push_views.py`, session only): `GET /api/users/me/push/config/` (enabled and
-the public key), `POST`/`DELETE /api/users/me/push/subscriptions/` (by endpoint; a POST moves an
-endpoint to the caller, a DELETE removes only the caller's), `GET`/`PATCH /api/users/me/push/settings/`.
-Only endpoints on browser push services (`fcm.googleapis.com`, `*.push.services.mozilla.com`,
-`*.notify.windows.com`, `*.push.apple.com`) are accepted, since the server POSTs to them.
+the public key), `GET`/`POST`/`DELETE /api/users/me/push/subscriptions/` (a GET lists the caller's
+endpoints, so the page shows On only when the server holds this browser's for the signed-in user; a
+POST moves an endpoint to the caller, a DELETE removes only the caller's),
+`GET`/`PATCH /api/users/me/push/settings/`. Only `https` endpoints on browser push services
+(`fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.notify.windows.com`, `*.push.apple.com`)
+with no port, userinfo, backslash or whitespace are accepted, since the server POSTs to them; the
+sender checks again before each send.
 
 The browser side is `public/push-sw.js`, registered at scope `/`. It handles only `push` and
 `notificationclick` and has no `fetch` handler, so it never serves a page: showing a push needs no

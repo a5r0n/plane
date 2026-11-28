@@ -19,9 +19,10 @@ afterEach(() => {
 
 const SETTINGS: TPushSettings = { needs_you: true, finished: true, lead_finished: true, leads_projects: false };
 
-const fakeApi = (enabled: boolean, settings: Partial<TPushSettings> = {}) =>
+const fakeApi = (enabled: boolean, settings: Partial<TPushSettings> = {}, endpoints: string[] = []) =>
   ({
     config: vi.fn().mockResolvedValue({ enabled, public_key: enabled ? "BAEC" : null }),
+    endpoints: vi.fn().mockResolvedValue(endpoints),
     settings: vi.fn().mockResolvedValue({ ...SETTINGS, ...settings }),
     updateSettings: vi.fn().mockImplementation((data) => Promise.resolve({ ...SETTINGS, ...settings, ...data })),
     subscribe: vi.fn().mockResolvedValue(undefined),
@@ -66,6 +67,30 @@ describe("PushSettings", () => {
     await screen.findByRole("heading", { name: "Needs you" });
     fireEvent.click(screen.getAllByRole("switch")[0]);
     await waitFor(() => expect(api.updateSettings).toHaveBeenCalledWith({ needs_you: false }));
+  });
+
+  it.each([
+    [["https://fcm.googleapis.com/x"], "On for this device."],
+    [[], "Off on this device."],
+  ])("with server endpoints %j a subscribed browser shows %s", async (endpoints, shown) => {
+    const subscription = { endpoint: "https://fcm.googleapis.com/x" };
+    vi.stubGlobal("PushManager", function PushManager() {});
+    vi.stubGlobal(
+      "Notification",
+      Object.assign(function Notification() {}, { permission: "granted" })
+    );
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: {
+        getRegistration: vi.fn().mockResolvedValue({
+          active: { scriptURL: "https://plane.example/push-sw.js" },
+          pushManager: { getSubscription: vi.fn().mockResolvedValue(subscription) },
+        }),
+      },
+    });
+    render(<PushSettings api={fakeApi(true, {}, endpoints)} />);
+    expect(await screen.findByText(shown)).toBeTruthy();
+    Reflect.deleteProperty(navigator, "serviceWorker");
   });
 
   it("enables push: permission, the push worker at /, then the subscription", async () => {

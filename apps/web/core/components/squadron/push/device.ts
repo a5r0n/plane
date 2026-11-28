@@ -37,14 +37,17 @@ async function currentSubscription(): Promise<PushSubscription | null> {
   return registration.pushManager.getSubscription();
 }
 
-export async function pushStatus(): Promise<TPushStatus> {
+// On only when the server holds this browser's endpoint for the signed-in user.
+export async function pushStatus(api: TPushApi): Promise<TPushStatus> {
   if (!pushSupported()) return "unsupported";
   if (Notification.permission === "denied") return "denied";
-  return Notification.permission === "granted" && (await currentSubscription()) ? "on" : "off";
+  const subscription = Notification.permission === "granted" ? await currentSubscription() : null;
+  if (!subscription) return "off";
+  return (await api.endpoints()).includes(subscription.endpoint) ? "on" : "off";
 }
 
 export async function enablePush(api: TPushApi, publicKey: string): Promise<TPushStatus> {
-  if ((await Notification.requestPermission()) !== "granted") return pushStatus();
+  if ((await Notification.requestPermission()) !== "granted") return pushStatus(api);
   await navigator.serviceWorker.register(PUSH_SW, { scope: "/" });
   const registration = await navigator.serviceWorker.ready;
   const key = keyBytes(publicKey);
@@ -64,5 +67,5 @@ export async function disablePush(api: TPushApi): Promise<TPushStatus> {
     await api.unsubscribe(subscription.endpoint);
     await subscription.unsubscribe();
   }
-  return pushStatus();
+  return pushStatus(api);
 }

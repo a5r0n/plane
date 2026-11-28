@@ -37,6 +37,11 @@ class SubscriptionSerializer(serializers.Serializer):
 
 
 class SubscriptionEndpoint(BaseAPIView):
+    def get(self, request):
+        # the caller's own endpoints, so a browser can tell whether it is registered for this user
+        endpoints = PushSubscription.objects.filter(user=request.user).values_list("endpoint", flat=True)
+        return Response({"endpoints": list(endpoints)})
+
     def post(self, request):
         body = SubscriptionSerializer(data=request.data)
         body.is_valid(raise_exception=True)

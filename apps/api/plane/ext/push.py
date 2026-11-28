@@ -9,8 +9,11 @@ import logging
 import os
 from urllib.parse import urlparse
 
+import requests
+
 from celery import shared_task
 from django.utils import timezone
+from urllib3.util import parse_url
 
 from plane.db.models import Issue, IssueAssignee, IssueSubscriber, ProjectMember, State, User
 from plane.ext.models import PushSettings, PushSubscription
@@ -35,14 +38,36 @@ def vapid():
 
 
 def push_host(endpoint):
+    """The push service host the sender will connect to, or None if it isn't one of PUSH_HOSTS."""
+    # no userinfo, backslash, whitespace or port: parsers then agree on the host
+    if (
+        not isinstance(endpoint, str)
+        or any(c in endpoint for c in "@\\")
+        or any(c.isspace() or ord(c) < 32 for c in endpoint)
+    ):
+        return None
     try:
-        parsed = urlparse(endpoint)
+        parsed, sent = urlparse(endpoint), parse_url(endpoint)
+        port = parsed.port
     except ValueError:
         return None
     host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or not any(host == h or host.endswith("." + h) for h in PUSH_HOSTS):
+    if (
+        parsed.scheme != "https"
+        or port is not None
+        or host != (sent.host or "").lower()
+        or not any(host == h or host.endswith("." + h) for h in PUSH_HOSTS)
+    ):
         return None
     return host
+
+
+class NoRedirects(requests.Session):
+    """A 3xx is returned as the answer, so a push service can't send the worker elsewhere."""
+
+    def request(self, *args, **kwargs):
+        kwargs["allow_redirects"] = False
+        return super().request(*args, **kwargs)
 
 
 def enqueue(issue_id, actor_id, activities, notifications):
@@ -64,7 +89,7 @@ def enqueue(issue_id, actor_id, activities, notifications):
 
 
 def classify(issue, actor_id, activities, mentioned):
-    """{receiver_id: (kind, event line)}; at most one per receiver, never the actor."""
+    """{receiver_id: [(kind, event line), ...]} in priority order; never the actor."""
     members = {
         str(m)
         for m in ProjectMember.objects.filter(project_id=issue.project_id, is_active=True).values_list(
@@ -75,8 +100,8 @@ def classify(issue, actor_id, activities, mentioned):
 
     def add(receiver, kind, line):
         receiver = str(receiver) if receiver else None
-        if receiver and receiver != str(actor_id) and receiver in members and receiver not in out:
-            out[receiver] = (kind, line)
+        if receiver and receiver != str(actor_id) and receiver in members:
+            out.setdefault(receiver, []).append((kind, line))
 
     for activity in activities:
         if activity.get("field") == "assignees" and activity.get("new_identifier"):
@@ -95,7 +120,8 @@ def classify(issue, actor_id, activities, mentioned):
                 add(issue.created_by_id, FINISHED, line)
                 for follower in IssueSubscriber.objects.filter(issue=issue).values_list("subscriber_id", flat=True):
                     add(follower, FINISHED, line)
-                add(issue.project.project_lead_id, LEAD_FINISHED, line)  # a lead who created or follows got FINISHED
+                # after FINISHED, so a lead who follows uses that switch first
+                add(issue.project.project_lead_id, LEAD_FINISHED, line)
     return out
 
 
@@ -112,8 +138,10 @@ def send_push(issue_id, actor_id, activities, mentioned):
         wanted = {str(s.user_id): s for s in PushSettings.objects.filter(user_id__in=receivers)}
         actor = User.objects.filter(pk=actor_id).first()
         name = actor.display_name if actor else "Someone"
-        for receiver, (kind, line) in receivers.items():
-            if not getattr(wanted.get(receiver), kind, True):
+        for receiver, candidates in receivers.items():
+            # the first kind the receiver has on; one push per receiver
+            line = next((line for kind, line in candidates if getattr(wanted.get(receiver), kind, True)), None)
+            if line is None:
                 continue
             for subscription in PushSubscription.objects.filter(user_id=receiver):
                 deliver(subscription, payload(issue, f"{name} {line}"), keys)
@@ -134,7 +162,10 @@ def payload(issue, line):
 def deliver(subscription, data, keys):
     from pywebpush import WebPushException, webpush
 
-    host = push_host(subscription.endpoint) or "?"
+    host = push_host(subscription.endpoint)
+    if host is None:
+        logger.warning("push: subscription %s is not a push service endpoint, skipped", subscription.pk)
+        return
     try:
         webpush(
             subscription_info={
@@ -147,6 +178,7 @@ def deliver(subscription, data, keys):
             ttl=TTL,
             timeout=TIMEOUT,
             headers={"Urgency": "high"},
+            requests_session=NoRedirects(),
         )
     except WebPushException as error:
         code = getattr(error.response, "status_code", None)

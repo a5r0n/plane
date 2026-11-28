@@ -15,6 +15,7 @@ export type TPushSubscription = { endpoint: string; keys: { p256dh: string; auth
 
 export type TPushApi = {
   config(): Promise<TPushConfig>;
+  endpoints(): Promise<string[]>;
   subscribe(subscription: TPushSubscription): Promise<void>;
   unsubscribe(endpoint: string): Promise<void>;
   settings(): Promise<TPushSettings>;
@@ -39,6 +40,10 @@ export class PushService extends APIService implements TPushApi {
 
   config() {
     return this.unwrap<TPushConfig>(this.get(`${BASE}config/`));
+  }
+
+  endpoints() {
+    return this.unwrap<{ endpoints: string[] }>(this.get(`${BASE}subscriptions/`)).then((data) => data.endpoints);
   }
 
   subscribe(subscription: TPushSubscription) {

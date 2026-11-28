@@ -24,7 +24,6 @@ from plane.db.models import (
     ProjectMember,
     State,
     User,
-    UserNotificationPreference,
     WorkspaceMember,
 )
 from plane.ext import push
@@ -166,16 +165,55 @@ def test_created_already_assigned_over_the_api(clients, project, owner, pilot):
     assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"{pilot.display_name} assigned you")]
 
 
-@pytest.mark.django_db
-def test_mention_in_description_is_needs_you(item, owner, pilot):
-    # upstream writes the mention email log with the wrong receiver; keep email off here
-    UserNotificationPreference.objects.filter(user=owner).update(mention=False)
-    subscribe(owner)
-    html = (
-        f'<p>hey <mention-component entity_identifier="{owner.id}" entity_name="user_mention"></mention-component></p>'
+def mention(user):
+    return (
+        f'<p>hey <mention-component entity_identifier="{user.id}" entity_name="user_mention"></mention-component></p>'
     )
-    sent = run("issue.activity.updated", item, pilot, {"description_html": html}, {"description_html": "<p></p>"})
+
+
+@pytest.mark.django_db(transaction=True)
+def test_mention_in_description_is_needs_you(item, owner, pilot):
+    """Default preferences; transactional, so a failing email-log write after the inbox rows is seen."""
+    subscribe(owner)
+    sent = run(
+        "issue.activity.updated", item, pilot, {"description_html": mention(owner)}, {"description_html": "<p></p>"}
+    )
     assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"{pilot.display_name} mentioned you")]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_created_assigned_with_a_mention_is_needs_you(clients, project, owner, pilot):
+    token = APIToken.objects.create(user=pilot, label="Pilot", token="pilot-token-for-push")
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=token.token)
+    subscribe(owner)
+    url = f"/api/v1/workspaces/{project.workspace.slug}/projects/{project.id}/work-items/"
+    data = {"name": "Born assigned", "assignees": [str(owner.id)], "description_html": mention(owner)}
+    with pipeline() as sent:
+        response = client.post(url, data, format="json")
+    assert response.status_code == 201, response.data
+    assert [u for u, _ in sent] == [owner.id]
+
+
+@pytest.mark.django_db
+def test_created_with_the_project_default_assignee(clients, project, owner, pilot):
+    """No assignees in the request: the project default is tracked like an explicit assignee."""
+    project.default_assignee = owner
+    project.save()
+    token = APIToken.objects.create(user=pilot, label="Pilot", token="pilot-token-for-push")
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=token.token)
+    subscribe(owner)
+    url = f"/api/v1/workspaces/{project.workspace.slug}/projects/{project.id}/work-items/"
+    with pipeline() as sent:
+        response = client.post(url, {"name": "Default assignee"}, format="json")
+    assert response.status_code == 201, response.data
+
+    issue_id = response.data["id"]
+    assert IssueAssignee.objects.filter(issue_id=issue_id, assignee=owner).exists()
+    assert IssueSubscriber.objects.filter(issue_id=issue_id, subscriber=owner).exists()
+    assert Notification.objects.filter(entity_identifier=issue_id, receiver=owner).exists()
+    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"{pilot.display_name} assigned you")]
 
 
 @pytest.mark.django_db
@@ -294,6 +332,24 @@ def test_kind_switched_off_sends_nothing(item, owner, pilot):
 
 
 @pytest.mark.django_db
+def test_first_kind_switched_on_is_sent(item, owner, pilot):
+    """Needs you off, Finished on: assigning the creator and moving to Done in one update sends Finished."""
+    subscribe(owner)
+    PushSettings.objects.create(user=owner, needs_you=False)
+    old, done = item.state_id, state(item.project, "Done")
+    IssueAssignee.objects.create(issue=item, assignee=owner, project=item.project, workspace=item.workspace)
+    Issue.objects.filter(pk=item.pk).update(state=done)
+    sent = run(
+        "issue.activity.updated",
+        item,
+        pilot,
+        {"assignee_ids": [str(owner.id)], "state_id": str(done.id)},
+        {"assignee_ids": [], "state_id": str(old)},
+    )
+    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"{pilot.display_name} moved it to Done")]
+
+
+@pytest.mark.django_db
 def test_every_device_of_the_receiver_gets_one(item, owner, pilot):
     subscribe(owner, 1)
     subscribe(owner, 2)
@@ -370,6 +426,55 @@ def test_send_uses_ttl_and_fresh_claims(owner):
     assert sub.last_success_at is not None
 
 
+def real_keys():
+    """A browser's p256dh/auth and a VAPID private key, so the real webpush runs."""
+    import base64
+    import os as _os
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    def b64(raw):
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+    browser = ec.generate_private_key(ec.SECP256R1()).public_key()
+    point = browser.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    server = ec.generate_private_key(ec.SECP256R1()).private_numbers().private_value.to_bytes(32, "big")
+    return b64(point), b64(_os.urandom(16)), b64(server)
+
+
+@pytest.mark.django_db
+def test_redirect_is_not_followed(owner):
+    import requests
+
+    p256dh, auth, private = real_keys()
+    sub = PushSubscription.objects.create(user=owner, endpoint=FCM + "x", p256dh=p256dh, auth=auth)
+    hosts = []
+
+    def answer(adapter, request, **kwargs):
+        hosts.append(request.url)
+        response = requests.Response()
+        response.status_code, response.url, response.request = 307, request.url, request
+        response.headers["Location"] = "http://127.0.0.1:8000/internal"
+        return response
+
+    with mock.patch("requests.adapters.HTTPAdapter.send", autospec=True, side_effect=answer):
+        push.deliver(sub, {"title": "t"}, (KEYS["VAPID_PUBLIC_KEY"], private, KEYS["VAPID_SUBJECT"]))
+    assert hosts == [FCM + "x"]
+    sub.refresh_from_db()
+    assert sub.last_success_at is None
+
+
+@pytest.mark.django_db
+def test_stored_endpoint_off_the_list_is_never_contacted(owner):
+    sub = PushSubscription.objects.create(
+        user=owner, endpoint="https://elsewhere.example\\@fcm.googleapis.com/x", p256dh="p", auth="a"
+    )
+    with mock.patch("pywebpush.webpush") as webpush:
+        push.deliver(sub, {"title": "t"}, push.vapid())
+    assert not webpush.called
+
+
 # ---------------------------------------------------------------- routes
 
 SUBS = "/api/users/me/push/subscriptions/"
@@ -403,6 +508,8 @@ def test_subscriptions_are_the_callers_own(workspace, project, owner, pilot):
     endpoint = FCM + "device"
     assert client_for(owner).post(SUBS, body(endpoint), format="json").status_code == 204
     assert PushSubscription.objects.get(endpoint=endpoint).user == owner
+    assert client_for(owner).get(SUBS).json() == {"endpoints": [endpoint]}
+    assert client_for(pilot).get(SUBS).json() == {"endpoints": []}
 
     # someone else can't remove it
     client_for(pilot).delete(SUBS, {"endpoint": endpoint}, format="json")
@@ -417,7 +524,20 @@ def test_subscriptions_are_the_callers_own(workspace, project, owner, pilot):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("endpoint", ["http://fcm.googleapis.com/x", "https://example.com/x", "https://10.0.0.1/x"])
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://fcm.googleapis.com/x",
+        "https://example.com/x",
+        "https://10.0.0.1/x",
+        "https://elsewhere.example\\@fcm.googleapis.com/x",
+        "https://elsewhere.example@fcm.googleapis.com/x",
+        "https://fcm.googleapis.com:8443/x",
+        "https://fcm.googleapis.com\\.elsewhere.example/x",
+        "https://fcm.googleapis.com /x",
+        "https://evilfcm.googleapis.com.example/x",
+    ],
+)
 def test_only_push_service_endpoints(owner, endpoint):
     assert client_for(owner).post(SUBS, body(endpoint), format="json").status_code == 400
     assert not PushSubscription.objects.exists()
