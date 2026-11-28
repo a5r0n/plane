@@ -137,6 +137,32 @@ never change. The item read (`work-items/<id>/` and `work-items/<KEY-N>/`) retur
 `current_step` when `fields` asks for them. PQL `stepActor` matches the current step's actor:
 `!=` and `NOT IN` include items with no current step, `IS NULL` is a current step without an actor.
 
+**Wait steps** (`plane/ext/waits/`): a line `wait: <type> k=v ...` (on one line; `Wait:` or `WAIT:`
+count only before a known type, so other capitalised lines stay prose) in a step's detail makes Plane finish the step when its event lands in the activity log. A write that
+changes the detail to name an unknown type, a missing or unknown parameter, or a value its `match`
+refuses gets 400; a detail resent unchanged is never refused. Only the current step is ever finished, through the same
+update as a PATCH (one `step` row with provenance `api` / `wait:<type>`, the `updated_at` bump and
+the webhook, sent as the step's last writer when the row has no actor; state and assignees
+untouched). Step writes answer with the step as it stands after any wait they finished. Two triggers: an activity row is written (the hook runs
+in `record_provenance` and the GitHub webhook's row writer, and a failure there is logged, never
+breaking the write), or a wait step becomes current, when the newest matching row decides at once.
+A failed wait moves only on a push (back to pending) or on a verdict that decides it, so a manual
+failure stays.
+
+- Configured types: `waits/types.json`, extended or overridden by the JSON file at
+  `SQUADRON_WAIT_TYPES` (names lowercased; note templates tried at load; a plug-in's name is never a configured type). A type names `params`,
+  an optional `match` (param → regex the value must fully match), a `field`, and `done`, `failed` and `reset`
+  matchers: a `verb` plus `fnmatch` patterns on `new_value` or its JSON keys, with `{param}` filled
+  in (glob characters escaped); `note` is a template over the row's JSON keys (lists joined with
+  `, `). With `same: <key>`, a verdict counts only when its key equals the newest reset row's.
+- `ci pr=<n>` (digits): the `github` `ci` row of PR number `<n>` in any repo linked to the
+  workspace, so two linked repos with the same PR number share it; `passed` → done, `failed` → failed with the failing
+  checks in the note, `didn't run` → no change; a `pushed` row sets a failed wait back to pending,
+  and a verdict for a head pushed over is ignored.
+- `children` (plug-in): done once the item has at least one `blocked_by` and every blocker is in a
+  `completed` or `cancelled` state; judged on blocker state changes, relation changes and a
+  blocker's deletion.
+
 The web app uses the same routes with session auth, under
 `/api/workspaces/<slug>/projects/<id>/issues/<item id>/steps/` (`set-path/`, `reorder/`,
 `<step id>/`). Its work item list rows carry `step_summary`: `{done, total, current}` (done counts

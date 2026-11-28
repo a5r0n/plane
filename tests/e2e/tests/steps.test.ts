@@ -103,3 +103,47 @@ describe("work item steps on the web app's session routes", () => {
     expect(await summary()).toMatchObject({ done: 1, total: 1, current: null });
   });
 });
+
+type State = { id: string; group: string };
+
+describe("wait steps on the v1 API", () => {
+  it("refuses an unknown wait type or a missing parameter", async () => {
+    const itemId = (await api.call<{ id: string }>("POST", items, { name: "Steps E2E bad wait" })).id;
+    const writes = ["wait: nope", "wait: ci"].map((detail) =>
+      expect(api.call("POST", `${items}${itemId}/steps/`, { title: "w", detail })).rejects.toThrow(/400/)
+    );
+    await Promise.all(writes);
+  });
+
+  const completed = async () => {
+    const listed = await api.call<{ results?: State[] } | State[]>("GET", `projects/${stack.projectId}/states/`);
+    const states = Array.isArray(listed) ? listed : (listed.results ?? []);
+    const done = states.find((state) => state.group === "completed");
+    expect(done).toBeDefined();
+    return done!.id;
+  };
+  const create = async (name: string) => (await api.call<{ id: string }>("POST", items, { name })).id;
+  const block = (id: string, blocker: string) =>
+    api.call("POST", `${items}${id}/relations/`, { relation_type: "blocked_by", issues: [blocker] });
+  const waitForChildren = (id: string) =>
+    api.call("POST", `${items}${id}/steps/set-path/`, { steps: [{ title: "children", detail: "wait: children" }] });
+  const reader = (id: string) => () => api.call<Item>("GET", `${items}${id}/?fields=steps,current_step`);
+
+  // the stack runs no celery worker, so this checks the synchronous trigger: the wait becoming current
+  it("judges a children wait from the real relations and states when it becomes current", async () => {
+    const [open, closed] = [await create("Steps E2E open child"), await create("Steps E2E closed child")];
+    await api.call("PATCH", `${items}${closed}/`, { state: await completed() });
+
+    const waiting = await create("Steps E2E umbrella open");
+    await block(waiting, open);
+    await block(waiting, closed);
+    await waitForChildren(waiting);
+    expect((await reader(waiting)()).steps[0].status).toBe("pending");
+
+    const finished = await create("Steps E2E umbrella closed");
+    await block(finished, closed);
+    await waitForChildren(finished);
+    const [step] = (await reader(finished)()).steps;
+    expect([step.status, step.note]).toEqual(["done", "all 1 blocking items closed"]);
+  });
+});

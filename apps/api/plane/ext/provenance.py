@@ -10,6 +10,7 @@ from django.db import transaction
 
 from plane.db.models import APIToken
 from plane.ext.models import ActivityProvenance
+from plane.ext.waits.core import on_activity
 from plane.utils.exception_logger import log_exception
 
 TASK = "plane.bgtasks.issue_activities_task.issue_activity"
@@ -64,9 +65,14 @@ def task_provenance():
 
 
 def record_provenance(activities, request=None):
-    """Store the provenance of `request` (else the running task's) for the activities just created; never raises."""
+    """Store the provenance of `request` (else the running task's), then let wait steps react; never raises."""
     if not activities:
         return
+    _store(activities, request)
+    on_activity(activities)
+
+
+def _store(activities, request):
     try:
         with transaction.atomic():  # a savepoint: a failure here must not abort the caller's transaction
             provenance = from_request(request) if request is not None else task_provenance()

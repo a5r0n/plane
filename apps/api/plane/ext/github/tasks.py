@@ -14,6 +14,7 @@ from django.utils import timezone
 from plane.db.models import IssueActivity
 from plane.ext.github import cache, ci, config, events, match
 from plane.ext.models import ActivityProvenance
+from plane.ext.waits.core import on_activity
 
 log = logging.getLogger("plane.ext.github")
 
@@ -40,6 +41,7 @@ def _write(project_id, issue_id, verb, value, line, old_value):
     ActivityProvenance.objects.create(
         activity=activity, channel=ActivityProvenance.Channel.API, client_agent=config.client_agent()
     )
+    on_activity([activity])
     return activity
 
 
@@ -178,6 +180,8 @@ def _judge(project_id, issue_id, url, sha):
                     draft = (at, value["draft"], row.created_at)
             if row.verb == "pushed" and value.get("before") == sha:
                 moved = True
+            if row.verb == "pushed" and value.get("head_sha") == sha:
+                last = None  # pushed back to this head: its verdict is due again
             if row.verb == "checks" and value.get("head_sha") == sha:
                 checks.append((row.created_at, value))
             elif row.verb == "ci" and value.get("head_sha") == sha:

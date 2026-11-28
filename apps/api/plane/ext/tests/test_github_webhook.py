@@ -9,6 +9,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
+from django.db.models import F
 from django.test import Client
 from django.utils import timezone
 
@@ -137,7 +138,8 @@ def rows(issue=None, **filters):
 
 def settle(issue):
     """Age the item's rows past the CI settle window, then run the evaluation."""
-    IssueActivity.objects.filter(issue=issue, field="github").update(created_at=timezone.now() - timedelta(minutes=1))
+    # shifted, not set, so the rows keep their order
+    IssueActivity.objects.filter(issue=issue, field="github").update(created_at=F("created_at") - timedelta(minutes=1))
     tasks.github_ci(str(issue.project_id), str(issue.id), URL, SHA)
 
 
@@ -527,6 +529,17 @@ def test_runs_cancelled_by_a_newer_push_write_no_verdict(env, linked, scheduled)
     deliver("pull_request", pr_event("synchronize", before=SHA, head={"sha": "c" * 40}))
     settle(linked)
     assert verdicts(linked) == []
+
+
+@pytest.mark.django_db
+def test_a_push_back_to_a_head_writes_its_verdict_again(env, linked, scheduled):
+    ci_run(("test", "success"))
+    settle(linked)
+    deliver("pull_request", pr_event("synchronize", before=SHA, head={"sha": "c" * 40}))
+    deliver("pull_request", pr_event("synchronize", before="c" * 40, head={"sha": SHA}))
+    ci_run(("test", "success"), run_id=2)
+    settle(linked)
+    assert verdicts(linked) == [PASSED, PASSED]
 
 
 @pytest.mark.django_db
