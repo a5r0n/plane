@@ -73,6 +73,8 @@ class StepInputSerializer(serializers.ModelSerializer):
         return value
 
     def validate_detail(self, value):
+        if value == self.context.get("detail"):  # a resent detail stays as it was, even an old prose "wait:" line
+            return value
         try:
             waits.validate(value)
         except waits.WaitError as exc:
@@ -230,6 +232,7 @@ def record(request, issue, verb, comment, old_value, new_value, step_id=None):
 
 def write_step(issue, step, data, actor_id, agent):
     """Update a step without a request (Plane finishing a wait): the same row, bump and webhook as a PATCH."""
+    sender = actor_id or step.updated_by_id or step.created_by_id  # the webhook needs a user; GitHub rows have none
     old = step_data(step)
     apply_fields(step, data)
     step.save()
@@ -244,7 +247,7 @@ def write_step(issue, step, data, actor_id, agent):
         activity=activity, channel=ActivityProvenance.Channel.API, client_agent=agent[:255]
     )
     slug = Workspace.objects.values_list("slug", flat=True).get(pk=issue.workspace_id)
-    _after(issue, actor_id, "updated", old, new, step_id, slug, base_host(request=None, is_app=True), now)
+    _after(issue, sender, "updated", old, new, step_id, slug, base_host(request=None, is_app=True), now)
 
 
 def _error(message, code=status.HTTP_400_BAD_REQUEST):
@@ -260,8 +263,9 @@ class StepBase(BaseAPIView):
             queryset = queryset.select_for_update(of=("self",))  # not the joined workspace row
         return queryset.first()
 
-    def input(self, issue, data, partial=False):
-        serializer = StepInputSerializer(data=data, partial=partial, context={"workspace_id": issue.workspace_id})
+    def input(self, issue, data, partial=False, detail=None):
+        context = {"workspace_id": issue.workspace_id, "detail": detail}
+        serializer = StepInputSerializer(data=data, partial=partial, context=context)
         serializer.is_valid(raise_exception=True)
         return dict(serializer.validated_data)
 
@@ -290,7 +294,8 @@ class StepListCreateEndpoint(StepBase):
         step.refresh_from_db()
         new = step_data(step)
         record(request, issue, "created", f"added step {step.title!r}", None, new, step_id=str(step.id))
-        return Response(new, status=status.HTTP_201_CREATED)
+        step.refresh_from_db()  # a wait may have finished it
+        return Response(step_data(step), status=status.HTTP_201_CREATED)
 
 
 class StepDetailEndpoint(StepBase):
@@ -309,7 +314,7 @@ class StepDetailEndpoint(StepBase):
         step = issue and self.get_step(issue_id, step_id)
         if not step:
             return _error("Step not found", status.HTTP_404_NOT_FOUND)
-        data = self.input(issue, request.data, partial=True)
+        data = self.input(issue, request.data, partial=True, detail=step.detail)
         old = step_data(step)
         apply_fields(step, data)
         step.save()
@@ -318,7 +323,8 @@ class StepDetailEndpoint(StepBase):
         if changed:
             comment = f"updated step {step.title!r}: {', '.join(changed)}"
             record(request, issue, "updated", comment, old, new, step_id=str(step.id))
-        return Response(new)
+            step.refresh_from_db()  # a wait may have finished it
+        return Response(step_data(step))
 
     @transaction.atomic
     def delete(self, request, slug, project_id, issue_id, step_id):
@@ -371,9 +377,9 @@ class StepSetPathEndpoint(StepBase):
         plans = []
         for index, entry in enumerate(entries):
             fields = {key: value for key, value in entry.items() if key != "id"}
-            serializer = StepInputSerializer(
-                data=fields, partial=entry.get("id") is not None, context={"workspace_id": issue.workspace_id}
-            )
+            known = existing.get(str(uuid.UUID(str(entry["id"])))) if entry.get("id") is not None else None
+            context = {"workspace_id": issue.workspace_id, "detail": known.detail if known else None}
+            serializer = StepInputSerializer(data=fields, partial=known is not None, context=context)
             if not serializer.is_valid():
                 return Response({"steps": {str(index): serializer.errors}}, status=status.HTTP_400_BAD_REQUEST)
             plans.append((entry.get("id"), dict(serializer.validated_data)))
@@ -397,7 +403,7 @@ class StepSetPathEndpoint(StepBase):
         new = path_data(issue_id)
         if not same_path(old, new):
             record(request, issue, "updated", f"set the path ({len(new)} steps)", old, new)
-        return Response(new)
+        return Response(path_data(issue_id))  # a wait may have finished a step
 
 
 class StepReorderEndpoint(StepBase):
@@ -420,7 +426,7 @@ class StepReorderEndpoint(StepBase):
         new = path_data(issue_id)
         if [s["id"] for s in old] != [s["id"] for s in new]:
             record(request, issue, "updated", "reordered the path", old, new)
-        return Response(new)
+        return Response(path_data(issue_id))  # a wait may have finished a step
 
 
 class StepFieldsMixin:

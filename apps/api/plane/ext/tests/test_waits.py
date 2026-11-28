@@ -87,7 +87,9 @@ CI_PATH = [{"title": "build"}, {"title": "ci", "detail": f"Wait for CI.\nwait: c
         ("", None),
         ("kind: wait-children", None),
         ("wait: ci pr=33", ("ci", {"pr": "33"})),
-        ("Some text\n  Wait: CI pr=33 \nmore", ("ci", {"pr": "33"})),
+        ("Some text\n  wait: ci pr=33 \nmore", ("ci", {"pr": "33"})),
+        ("Wait: the owner approves", None),
+        ("wait:\nci pr=33", None),
         ("wait: children", ("children", {})),
     ],
 )
@@ -110,6 +112,8 @@ def test_parse_refuses_a_bare_token():
         ("wait: ci pr=1 sha=2", "takes no sha"),
         ("wait: children x=1", "takes no x"),
         ("wait: ci pr", "not key=value"),
+        ("wait: ci pr=#33", "doesn't match"),
+        ("wait: ci pr=https://github.com/acme/app/pull/33", "doesn't match"),
     ],
 )
 def test_validate_refuses(detail, error):
@@ -129,6 +133,19 @@ def test_configured_types_come_from_the_env_file(tmp_path, monkeypatch):
     extra.write_text("{not json")
     os.utime(extra, ns=(0, 10**9))  # a new mtime, so the cached parse is dropped
     assert set(config.types()) == {"ci"}  # a bad override is logged and left out
+
+
+@pytest.mark.unit
+def test_type_names_are_lowercased_and_bad_note_templates_refused(tmp_path, monkeypatch):
+    extra = tmp_path / "types.json"
+    spec = {"field": "deploy", "done": {"verb": "done", "note": "at {x}"}}
+    extra.write_text(json.dumps({"Deploy": spec}))
+    monkeypatch.setenv(config.ENV, str(extra))
+    core.validate("wait: deploy")
+    spec["done"]["note"] = "at {x.y}"
+    extra.write_text(json.dumps({"Deploy": spec}))
+    os.utime(extra, ns=(0, 2 * 10**9))
+    assert "deploy" not in config.types()
 
 
 @pytest.mark.unit
@@ -156,6 +173,25 @@ class TestStepWrites:
     def test_a_valid_wait_is_taken(self, client, item):
         response = client.post(steps_url(item), {"title": "x", "detail": "wait: ci pr=1"}, format="json")
         assert response.status_code == status.HTTP_201_CREATED
+
+    def test_an_unchanged_detail_is_never_refused(self, client, item):
+        prose = "wait: the owner approves"  # written before waits were checked
+        step = WorkItemStep.objects.create(
+            issue=item, project=item.project, workspace=item.workspace, title="x", detail=prose
+        )
+        response = client.patch(steps_url(item, f"{step.id}/"), {"detail": prose, "note": "n"}, format="json")
+        assert response.status_code == status.HTTP_200_OK
+        entries = [{"id": str(step.id), "title": "x", "detail": prose}, {"title": "y"}]
+        assert set_path(client, item, entries).status_code == status.HTTP_200_OK
+        response = client.patch(steps_url(item, f"{step.id}/"), {"detail": prose + "!"}, format="json")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_the_response_shows_a_wait_finished_at_once(self, client, item):
+        ci(item, "passed")
+        response = client.post(steps_url(item), {"title": "ci", "detail": f"wait: ci pr={PR}"}, format="json")
+        assert response.json()["status"] == "done"
+        response = set_path(client, item, [{"title": "again", "detail": f"wait: ci pr={PR}"}])
+        assert [s["status"] for s in response.json()] == ["done"]
 
 
 # the ci type
@@ -228,6 +264,25 @@ class TestCi:
         ci(item, "passed")
         ci(item, "failed", failed=["x"])
         assert statuses(item) == [("build", "pending"), ("ci", "pending"), ("review", "pending")]
+
+    def test_a_late_verdict_for_a_pushed_over_head_keeps_a_manual_failure(self, client, item):
+        set_path(client, item, CI_PATH[1:])
+        pushed(item, sha=NEW)
+        step = path(item)[0]
+        client.patch(steps_url(item, f"{step.id}/"), {"status": "failed", "note": "review found a bug"}, format="json")
+        ci(item, "passed", sha=OLD)
+        step.refresh_from_db()
+        assert (step.status, step.note) == ("failed", "review found a bug")
+        ci(item, "failed", sha=NEW, failed=["test"])  # this head's own verdict decides
+        step.refresh_from_db()
+        assert (step.status, step.note) == ("failed", "CI failed: test")
+
+    def test_a_github_finish_sends_the_webhook_as_the_steps_writer(self, client, item, create_user, webhook):
+        set_path(client, item, CI_PATH[1:])
+        webhook.reset_mock()
+        with mock.patch("django.db.transaction.on_commit", lambda fn: fn()):
+            ci(item, "passed")  # github rows carry no actor
+        assert webhook.call_args.kwargs["actor_id"] == str(create_user.id)
 
     def test_a_manual_failure_stays_until_a_new_event(self, client, item):
         ci(item, "passed")
@@ -314,4 +369,22 @@ class TestChildren:
         assert path(item)[0].status == "pending"
         IssueRelation.objects.filter(issue=item, related_issue=b).delete()
         activity(item, "blocked_by", b)
+        assert path(item)[0].status == "done"
+
+    def test_deleting_the_open_blocker_item_finishes_it(self, client, item, project):
+        a, b = make_issue(project, "a", state=closed_state(project)), make_issue(project, "b")
+        block(item, a)
+        block(item, b)
+        set_path(client, item, [{"title": "children", "detail": "wait: children"}])
+        assert path(item)[0].status == "pending"
+        b.delete()
+        row = IssueActivity.objects.create(
+            issue_id=b.id,
+            project=project,
+            workspace=project.workspace,
+            field="issue",
+            verb="deleted",
+            epoch=int(timezone.now().timestamp()),
+        )
+        record_provenance([row])
         assert path(item)[0].status == "done"

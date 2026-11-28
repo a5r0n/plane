@@ -7,6 +7,8 @@
 import json
 import logging
 import os
+import re
+import string
 from functools import lru_cache
 from pathlib import Path
 
@@ -19,6 +21,13 @@ OUTCOMES = ("done", "failed", "reset")
 
 class ConfigError(ValueError):
     pass
+
+
+class Blank(string.Formatter):
+    """Formats a note template; a key the row lacks is blank."""
+
+    def get_value(self, key, args, kwargs):
+        return kwargs.get(key, "") if isinstance(key, str) else ""
 
 
 def _check(name, spec):
@@ -37,7 +46,20 @@ def _check(name, spec):
             raise ConfigError(f"wait type {name!r}: {outcome} needs a verb")
         if not isinstance(matcher.get("json", {}), dict):
             raise ConfigError(f"wait type {name!r}: {outcome}.json must be an object")
-    return {**spec, "params": params}
+        if "note" in matcher:
+            try:
+                Blank().format(str(matcher["note"]))
+            except Exception as exc:
+                raise ConfigError(f"wait type {name!r}: {outcome}.note: {exc}") from None
+    match = spec.get("match", {})
+    if not isinstance(match, dict) or not set(match) <= set(params):
+        raise ConfigError(f"wait type {name!r}: match must map its params to patterns")
+    for key, pattern in match.items():
+        try:
+            re.compile(pattern)
+        except (re.error, TypeError) as exc:
+            raise ConfigError(f"wait type {name!r}: match.{key}: {exc}") from None
+    return {**spec, "params": params, "match": match}
 
 
 @lru_cache(maxsize=8)
@@ -46,7 +68,7 @@ def _load(path, mtime):
         data = json.load(handle)
     if not isinstance(data, dict):
         raise ConfigError(f"{path}: expected an object of wait types")
-    return {name: _check(name, spec) for name, spec in data.items()}
+    return {str(name).lower(): _check(name, spec) for name, spec in data.items()}
 
 
 def _read(path):

@@ -6,7 +6,6 @@
 
 import json
 import re
-import string
 from fnmatch import fnmatchcase
 
 from django.db import transaction
@@ -15,7 +14,7 @@ from plane.ext.waits import config
 from plane.ext.waits.children import PLUGINS
 from plane.utils.exception_logger import log_exception
 
-WAIT_RE = re.compile(r"^\s*wait:\s*([\w-]+)([^\n]*)$", re.M | re.I)
+WAIT_RE = re.compile(r"^[ \t]*wait:[ \t]*([\w-]+)([^\n]*)$", re.M)  # lowercase, one line
 PARAM_RE = re.compile(r"^([A-Za-z_][\w-]*)=(\S+)$")
 SCAN = 500  # newest rows of the type's field looked at per decision
 DONE, FAILED, RESET = "done", "failed", "reset"
@@ -61,6 +60,9 @@ def validate(detail):
     extra = [p for p in params if p not in types[name]]
     if extra:
         raise WaitError(f"wait: {name} takes no {', '.join(extra)}")
+    for key, pattern in config.types().get(name, {}).get("match", {}).items():
+        if not re.fullmatch(pattern, params[key]):
+            raise WaitError(f"wait: {name} {key}={params[key]} doesn't match {pattern}")
 
 
 def _escape(value):
@@ -108,28 +110,19 @@ def classify(spec, row, params):
     return None
 
 
-class _Blank(string.Formatter):
-    def get_value(self, key, args, kwargs):
-        return kwargs.get(key, "") if isinstance(key, str) else ""
-
-
 def note(spec, outcome, row):
     template = (spec.get(outcome) or {}).get("note")
     if not template:
         return row.comment or ""
     data = {key: _text(value) for key, value in (_value(row) or {}).items()}
     try:
-        return _Blank().format(template, **data)
-    except (ValueError, IndexError):
+        return config.Blank().format(template, **data)
+    except Exception:
         return row.comment or ""
 
 
 def decide(spec, issue_id, params):
-    """(DONE or FAILED, row) from the item's rows, or None while nothing decides it.
-
-    Newest first: a reset row bounds the search, and with `same` set a verdict only counts when its key
-    equals the reset row's (a late verdict for a head that was pushed over says nothing).
-    """
+    """(DONE or FAILED, row) from the newest rows back to the last reset, or None."""
     from plane.db.models import IssueActivity
 
     verbs = {spec[o]["verb"] for o in (DONE, FAILED, RESET) if spec.get(o)}
@@ -145,7 +138,7 @@ def decide(spec, issue_id, params):
             if not same:
                 return outcome, row
             candidates.append((outcome, row))
-        elif outcome == RESET:
+        elif outcome == RESET:  # with `same`, only a verdict for the pushed head counts
             head = (_value(row) or {}).get(same)
             return next(((o, r) for o, r in candidates if (_value(r) or {}).get(same) == head), None)
     return candidates[0] if candidates else None
@@ -175,11 +168,7 @@ def _finish(issue, step, status, text, actor_id, name):
 
 
 def evaluate(issue_id, actor_id, row=None):
-    """Finish the item's current wait step if its event is in; then the next one, which just became current.
-
-    With `row` (an event of the step's type) a current failed step is judged too, and a reset row sets it back
-    to pending. Without one, only a pending step is judged, so a failure stays until something new arrives.
-    """
+    """Finish the item's current wait step if its event is in, then the next one; `row` is the new event."""
     from plane.db.models import Issue
 
     issue = Issue.all_objects.select_for_update(of=("self",)).filter(pk=issue_id).first()
@@ -202,13 +191,17 @@ def evaluate(issue_id, actor_id, row=None):
         spec = types.get(name)
         if spec is None:
             return
-        judged = row is not None and classify(spec, row, params) is not None
-        if step.status != "pending" and not judged:
+        kind = classify(spec, row, params) if row is not None else None
+        if step.status != "pending" and kind is None:
             return
         found = decide(spec, issue_id, params)
+        if step.status != "pending":  # a failure moves only for a push or for this row's own verdict
+            if kind == RESET and found is None:
+                _finish(issue, step, "pending", "", actor_id, name)
+                return
+            if found is None or found[1].id != row.id:
+                return
         if found is None:
-            if judged and step.status == "failed":
-                _finish(issue, step, "pending", "", actor_id, name)  # pushed over: wait for the new verdict
             return
         outcome, source = found
         text = note(spec, outcome, source)

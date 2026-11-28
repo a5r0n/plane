@@ -13,15 +13,17 @@ RELATION_FIELDS = ("blocked_by", "blocking")
 class Children:
     name = "children"
     params = ()
-    fields = frozenset({"state", *RELATION_FIELDS})
+    fields = frozenset({"state", "issue", *RELATION_FIELDS})
 
     def affected(self, row):
         """The items whose wait this row may finish."""
-        if row.field == "state":  # a blocker moved: the items it blocks
+        if row.field == "issue" and row.verb != "deleted":
+            return []
+        if row.field in ("state", "issue"):  # a blocker moved or was deleted: the items it blocked
             return list(
-                IssueRelation.objects.filter(
-                    related_issue_id=row.issue_id, relation_type="blocked_by", deleted_at__isnull=True
-                ).values_list("issue_id", flat=True)
+                IssueRelation.all_objects.filter(related_issue_id=row.issue_id, relation_type="blocked_by")
+                .values_list("issue_id", flat=True)
+                .distinct()
             )
         return [row.issue_id]  # a relation row lands on both items
 

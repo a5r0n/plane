@@ -180,6 +180,8 @@ def _judge(project_id, issue_id, url, sha):
                     draft = (at, value["draft"], row.created_at)
             if row.verb == "pushed" and value.get("before") == sha:
                 moved = True
+            if row.verb == "pushed" and value.get("head_sha") == sha:
+                last = None  # pushed back to this head: its verdict is due again
             if row.verb == "checks" and value.get("head_sha") == sha:
                 checks.append((row.created_at, value))
             elif row.verb == "ci" and value.get("head_sha") == sha:

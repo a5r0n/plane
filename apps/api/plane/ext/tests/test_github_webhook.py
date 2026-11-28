@@ -517,6 +517,17 @@ def test_runs_cancelled_by_a_newer_push_write_no_verdict(env, linked, scheduled)
 
 
 @pytest.mark.django_db
+def test_a_push_back_to_a_head_writes_its_verdict_again(env, linked, scheduled):
+    ci_run(("test", "success"))
+    settle(linked)
+    deliver("pull_request", pr_event("synchronize", before=SHA, head={"sha": "c" * 40}))
+    deliver("pull_request", pr_event("synchronize", before="c" * 40, head={"sha": SHA}))
+    ci_run(("test", "success"), run_id=2)
+    settle(linked)
+    assert verdicts(linked) == [PASSED, PASSED]
+
+
+@pytest.mark.django_db
 def test_cancelled_runs_on_the_current_head_still_fail(env, linked, scheduled):
     ci_run(("test", "cancelled"), conclusion="cancelled")
     settle(linked)

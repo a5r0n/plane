@@ -65,8 +65,7 @@ def task_provenance():
 
 
 def record_provenance(activities, request=None):
-    """Store the provenance of `request` (else the running task's) for the activities just created, then let
-    wait steps react to them; never raises."""
+    """Store the provenance of `request` (else the running task's), then let wait steps react; never raises."""
     if not activities:
         return
     _store(activities, request)
