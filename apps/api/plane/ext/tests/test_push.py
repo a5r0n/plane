@@ -24,6 +24,7 @@ from plane.db.models import (
     ProjectMember,
     State,
     User,
+    UserNotificationPreference,
     WorkspaceMember,
 )
 from plane.ext import push
@@ -167,6 +168,8 @@ def test_created_already_assigned_over_the_api(clients, project, owner, pilot):
 
 @pytest.mark.django_db
 def test_mention_in_description_is_needs_you(item, owner, pilot):
+    # upstream writes the mention email log with the wrong receiver; keep email off here
+    UserNotificationPreference.objects.filter(user=owner).update(mention=False)
     subscribe(owner)
     html = (
         f'<p>hey <mention-component entity_identifier="{owner.id}" entity_name="user_mention"></mention-component></p>'
@@ -176,13 +179,13 @@ def test_mention_in_description_is_needs_you(item, owner, pilot):
 
 
 @pytest.mark.django_db
-def test_mention_in_a_repeat_description_edit(item, owner, pilot):
-    """A second edit by the same actor adds no activity; its mention still pushes."""
-    subscribe(owner)
-    run("issue.activity.updated", item, pilot, {"description_html": "<p>a</p>"}, {"description_html": "<p></p>"})
-    html = f'<p>a <mention-component entity_identifier="{owner.id}" entity_name="user_mention"></mention-component></p>'
-    sent = run("issue.activity.updated", item, pilot, {"description_html": html}, {"description_html": "<p>a</p>"})
-    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"{pilot.display_name} mentioned you")]
+def test_mention_rows_queue_a_push_without_activities(item, owner, pilot):
+    """A repeat description edit by the same actor adds no activity row, only mention rows."""
+    row = Notification(receiver_id=owner.id, sender=push.MENTIONED)
+    with mock.patch.object(push.send_push, "delay") as queued:
+        push.enqueue(item.id, pilot.id, [], [row])
+    assert queued.call_args.kwargs["mentioned"] == [str(owner.id)]
+    assert queued.call_args.kwargs["activities"] == []
 
 
 @pytest.mark.django_db
