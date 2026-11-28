@@ -137,8 +137,8 @@ never change. The item read (`work-items/<id>/` and `work-items/<KEY-N>/`) retur
 `current_step` when `fields` asks for them. PQL `stepActor` matches the current step's actor:
 `!=` and `NOT IN` include items with no current step, `IS NULL` is a current step without an actor.
 
-**Wait steps** (`plane/ext/waits/`): a line `wait: <type> k=v ...` (lowercase, on one line) in a
-step's detail makes Plane finish the step when its event lands in the activity log. A write that
+**Wait steps** (`plane/ext/waits/`): a line `wait: <type> k=v ...` (on one line; `Wait:` or `WAIT:`
+count only before a known type, so other capitalised lines stay prose) in a step's detail makes Plane finish the step when its event lands in the activity log. A write that
 changes the detail to name an unknown type, a missing or unknown parameter, or a value its `match`
 refuses gets 400; a detail resent unchanged is never refused. Only the current step is ever finished, through the same
 update as a PATCH (one `step` row with provenance `api` / `wait:<type>`, the `updated_at` bump and
@@ -150,7 +150,7 @@ A failed wait moves only on a push (back to pending) or on a verdict that decide
 failure stays.
 
 - Configured types: `waits/types.json`, extended or overridden by the JSON file at
-  `SQUADRON_WAIT_TYPES` (names lowercased; note templates tried at load). A type names `params`,
+  `SQUADRON_WAIT_TYPES` (names lowercased; note templates tried at load; a plug-in's name is never a configured type). A type names `params`,
   an optional `match` (param → regex the value must fully match), a `field`, and `done`, `failed` and `reset`
   matchers: a `verb` plus `fnmatch` patterns on `new_value` or its JSON keys, with `{param}` filled
   in (glob characters escaped); `note` is a template over the row's JSON keys (lists joined with

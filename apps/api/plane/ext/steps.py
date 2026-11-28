@@ -235,7 +235,9 @@ def write_step(issue, step, data, actor_id, agent):
     sender = actor_id or step.updated_by_id or step.created_by_id  # the webhook needs a user; GitHub rows have none
     old = step_data(step)
     apply_fields(step, data)
-    step.save()
+    if actor_id:
+        step.updated_by_id = actor_id
+    step.save(disable_auto_set_user=True)  # no request user here; keep the step's writers
     new = step_data(step)
     changed = [key for key in StepInputSerializer.Meta.fields if old.get(key) != new.get(key)]
     if not changed:

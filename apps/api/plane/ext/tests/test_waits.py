@@ -89,6 +89,9 @@ CI_PATH = [{"title": "build"}, {"title": "ci", "detail": f"Wait for CI.\nwait: c
         ("wait: ci pr=33", ("ci", {"pr": "33"})),
         ("Some text\n  wait: ci pr=33 \nmore", ("ci", {"pr": "33"})),
         ("Wait: the owner approves", None),
+        ("Wait: CI pr=33", ("ci", {"pr": "33"})),
+        ("WAIT: children", ("children", {})),
+        ("Wait: the owner approves\nwait: ci pr=33", ("ci", {"pr": "33"})),
         ("wait:\nci pr=33", None),
         ("wait: children", ("children", {})),
     ],
@@ -113,6 +116,7 @@ def test_parse_refuses_a_bare_token():
         ("wait: children x=1", "takes no x"),
         ("wait: ci pr", "not key=value"),
         ("wait: ci pr=#33", "doesn't match"),
+        ("Wait: ci", "needs pr"),
         ("wait: ci pr=https://github.com/acme/app/pull/33", "doesn't match"),
     ],
 )
@@ -146,6 +150,15 @@ def test_type_names_are_lowercased_and_bad_note_templates_refused(tmp_path, monk
     extra.write_text(json.dumps({"Deploy": spec}))
     os.utime(extra, ns=(0, 2 * 10**9))
     assert "deploy" not in config.types()
+
+
+@pytest.mark.unit
+def test_a_configured_type_under_a_plugin_name_never_breaks_validation(tmp_path, monkeypatch):
+    extra = tmp_path / "types.json"
+    spec = {"params": ["x"], "match": {"x": "[0-9]+"}, "field": "f", "done": {"verb": "done"}}
+    extra.write_text(json.dumps({"children": spec}))
+    monkeypatch.setenv(config.ENV, str(extra))
+    core.validate("wait: children")
 
 
 @pytest.mark.unit
@@ -281,8 +294,12 @@ class TestCi:
         set_path(client, item, CI_PATH[1:])
         webhook.reset_mock()
         with mock.patch("django.db.transaction.on_commit", lambda fn: fn()):
-            ci(item, "passed")  # github rows carry no actor
-        assert webhook.call_args.kwargs["actor_id"] == str(create_user.id)
+            ci(item, "failed", sha=OLD, failed=["x"])  # github rows carry no actor
+            pushed(item, sha=NEW)
+            ci(item, "passed", sha=NEW)
+        actors = [c.kwargs["actor_id"] for c in webhook.call_args_list if c.kwargs.get("field") == "step"]
+        assert actors == [str(create_user.id)] * 3
+        assert path(item)[0].created_by_id == create_user.id
 
     def test_a_manual_failure_stays_until_a_new_event(self, client, item):
         ci(item, "passed")

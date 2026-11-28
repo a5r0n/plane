@@ -14,7 +14,7 @@ from plane.ext.waits import config
 from plane.ext.waits.children import PLUGINS
 from plane.utils.exception_logger import log_exception
 
-WAIT_RE = re.compile(r"^[ \t]*wait:[ \t]*([\w-]+)([^\n]*)$", re.M)  # lowercase, one line
+WAIT_RE = re.compile(r"^[ \t]*(wait):[ \t]*([\w-]+)([^\n]*)$", re.M | re.I)  # one line
 PARAM_RE = re.compile(r"^([A-Za-z_][\w-]*)=(\S+)$")
 SCAN = 500  # newest rows of the type's field looked at per decision
 DONE, FAILED, RESET = "done", "failed", "reset"
@@ -26,16 +26,20 @@ class WaitError(ValueError):
 
 def parse(detail):
     """(type, {param: value}) from the first wait line, None without one; WaitError when it's malformed."""
-    match = WAIT_RE.search(detail or "")
+    # any casing names a known type; a capitalised line with another word is prose
+    match = next(
+        (m for m in WAIT_RE.finditer(detail or "") if m.group(1) == "wait" or m.group(2).lower() in known()),
+        None,
+    )
     if not match:
         return None
     params = {}
-    for token in match.group(2).split():
+    for token in match.group(3).split():
         found = PARAM_RE.match(token)
         if not found:
             raise WaitError(f"wait parameter {token!r} is not key=value")
         params[found.group(1)] = found.group(2)
-    return match.group(1).lower(), params
+    return match.group(2).lower(), params
 
 
 def known():
@@ -60,7 +64,8 @@ def validate(detail):
     extra = [p for p in params if p not in types[name]]
     if extra:
         raise WaitError(f"wait: {name} takes no {', '.join(extra)}")
-    for key, pattern in config.types().get(name, {}).get("match", {}).items():
+    spec = {} if name in PLUGINS else config.types().get(name, {})  # a plug-in's name is never configured
+    for key, pattern in spec.get("match", {}).items():
         if not re.fullmatch(pattern, params[key]):
             raise WaitError(f"wait: {name} {key}={params[key]} doesn't match {pattern}")
 
