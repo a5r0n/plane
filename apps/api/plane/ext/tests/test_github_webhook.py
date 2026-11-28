@@ -9,6 +9,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
+from django.db.models import F
 from django.test import Client
 from django.utils import timezone
 
@@ -137,7 +138,8 @@ def rows(issue=None, **filters):
 
 def settle(issue):
     """Age the item's rows past the CI settle window, then run the evaluation."""
-    IssueActivity.objects.filter(issue=issue, field="github").update(created_at=timezone.now() - timedelta(minutes=1))
+    # shifted, not set, so the rows keep their order
+    IssueActivity.objects.filter(issue=issue, field="github").update(created_at=F("created_at") - timedelta(minutes=1))
     tasks.github_ci(str(issue.project_id), str(issue.id), URL, SHA)
 
 
