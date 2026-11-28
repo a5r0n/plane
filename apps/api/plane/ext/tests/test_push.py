@@ -350,6 +350,15 @@ def test_first_kind_switched_on_is_sent(item, owner, pilot):
 
 
 @pytest.mark.django_db
+def test_lead_who_created_with_finished_off_gets_the_lead_push(project, item, owner, pilot):
+    project.project_lead = owner
+    project.save()
+    subscribe(owner)
+    PushSettings.objects.create(user=owner, finished=False)
+    assert [u for u, _ in move(item, pilot, "Done")] == [owner.id]
+
+
+@pytest.mark.django_db
 def test_every_device_of_the_receiver_gets_one(item, owner, pilot):
     subscribe(owner, 1)
     subscribe(owner, 2)

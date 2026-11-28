@@ -22,7 +22,6 @@ from plane.db.models import (
     Cycle,
     Issue,
     IssueActivity,
-    IssueAssignee,
     IssueComment,
     IssueReaction,
     IssueSubscriber,
@@ -38,6 +37,7 @@ from plane.utils.exception_logger import log_exception
 from plane.utils.issue_relation_mapper import get_inverse_relation
 from plane.utils.uuid import is_valid_uuid
 from plane.ext.provenance import record_provenance  # squadron: activity provenance
+from plane.db.models import IssueAssignee  # squadron: default assignee on create
 
 
 def extract_ids(data: dict | None, primary_key: str, fallback_key: str) -> set[str]:
