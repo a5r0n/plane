@@ -19,7 +19,16 @@ from django.utils import timezone
 from django.utils.html import strip_tags
 from urllib3.util import parse_url
 
-from plane.db.models import Issue, IssueAssignee, IssueComment, IssueSubscriber, ProjectMember, State, User
+from plane.db.models import (
+    Issue,
+    IssueActivity,
+    IssueAssignee,
+    IssueComment,
+    IssueSubscriber,
+    ProjectMember,
+    State,
+    User,
+)
 from plane.ext.models import PushSettings, PushSubscription, WorkItemStep
 
 logger = logging.getLogger("plane.worker")
@@ -34,7 +43,12 @@ CLOSING_WINDOW = timedelta(minutes=10)
 ICONS = {"needs_you": "/push/needs-you.png", "comment": "/push/comment.png", "finished": "/push/done.png"}
 BADGE = "/push/badge.png"
 BLOCK = re.compile(r"<\s*/?\s*(p|div|li|h[1-6]|br|blockquote|pre|tr|ul|ol)\b[^>]*>", re.I)
-SENTENCE = re.compile(r"^(.+?[.!?])(?=\s|$)")
+MENTION = re.compile(
+    r"<mention-component\b[^>]*\bentity_identifier=[\"']([^\"']+)[\"'][^>]*>(?:\s*</mention-component\s*>)?", re.I
+)
+END = re.compile(r"[.!?]+(?=\s|$)")
+# a period after these doesn't end a sentence
+ABBREVIATIONS = {"e.g", "i.e", "vs", "cf", "etc", "approx"}
 TIMEOUT = 10
 # browsers' push services; the server POSTs to the endpoint, so no other host is accepted
 PUSH_HOSTS = (
@@ -124,8 +138,13 @@ def classify(issue, actor_id, activities, mentioned):
         if receiver and receiver != str(actor_id) and receiver in members:
             out.setdefault(receiver, []).append((kind, event))
 
+    # a mention comes from a new comment or an edited one
     comment = next(
-        (a.get("new_identifier") for a in activities if a.get("field") == "comment" and a.get("verb") == "created"),
+        (
+            a.get("new_identifier")
+            for a in activities
+            if a.get("field") == "comment" and a.get("verb") in ("created", "updated")
+        ),
         None,
     )
     for activity in activities:
@@ -178,7 +197,11 @@ def send_push(issue_id, actor_id, activities, mentioned):
 
 
 def actor_name(actor):
-    return re.sub(r"\s*\(agent\)\s*$", "", actor.display_name) if actor else "Someone"
+    return actor_name_text(actor.display_name) if actor else "Someone"
+
+
+def actor_name_text(name):
+    return re.sub(r"\s*\(agent\)\s*$", "", name)
 
 
 def cut(text, limit=LIMIT):
@@ -192,15 +215,28 @@ def cut(text, limit=LIMIT):
 
 
 def lines(comment_html):
-    """The comment's text, one entry per paragraph, list item or line break."""
-    text = html.unescape(strip_tags(BLOCK.sub("\n", comment_html or "")))
+    """The comment's text, one entry per paragraph, list item or line break; mentions read @name."""
+    source = " ".join((comment_html or "").split())
+    ids = set(MENTION.findall(source))
+    names = {}
+    if ids:
+        valid = [i for i in ids if re.fullmatch(r"[0-9a-fA-F-]{36}", i)]
+        names = {str(pk): name for pk, name in User.objects.filter(pk__in=valid).values_list("id", "display_name")}
+    source = MENTION.sub(lambda m: f" @{html.escape(actor_name_text(names.get(m.group(1), 'someone')))} ", source)
+    text = html.unescape(strip_tags(BLOCK.sub("\n", source)))
     return [" ".join(line.split()) for line in text.split("\n") if line.strip()]
 
 
 def first_sentence(comment_html):
     first = next(iter(lines(comment_html)), "")
-    match = SENTENCE.match(first)
-    return match.group(1) if match else first
+    for end in END.finditer(first):
+        before = first[: end.start()].strip()
+        word = before.split()[-1].lstrip("(").lower() if before else ""
+        # "1." opening a numbered line, or an abbreviation
+        if before.isdigit() or word in ABBREVIATIONS:
+            continue
+        return first[: end.end()]
+    return first
 
 
 def comment_text(issue, comment_id):
@@ -212,9 +248,14 @@ def comment_text(issue, comment_id):
 
 def closing_line(issue, actor_id):
     """The first line of the actor's newest comment, if they posted it just before finishing the item."""
+    change = IssueActivity.objects.filter(issue_id=issue.id, field="state").order_by("-created_at").first()
+    finished_at = change.created_at if change else timezone.now()
     comment = (
         IssueComment.objects.filter(
-            issue_id=issue.id, actor_id=actor_id, created_at__gte=timezone.now() - CLOSING_WINDOW
+            issue_id=issue.id,
+            actor_id=actor_id,
+            created_at__gte=finished_at - CLOSING_WINDOW,
+            created_at__lte=finished_at,
         )
         .order_by("-created_at")
         .first()

@@ -173,18 +173,25 @@ describe("push-sw.js", () => {
         body: "PU-1 · Done by Pilot",
         tag: "i1",
         renotify: true,
-        icon: "/push/done.png",
-        badge: "/push/badge.png",
+        icon: "https://plane.example/push/done.png",
+        badge: "https://plane.example/push/badge.png",
         silent: true,
         data: { url: "/ws/browse/PU-1/" },
       },
     ]);
   });
 
-  it("loads icons only from this site and keeps the app icon otherwise", () => {
-    const [, options] = show({ title: "t", icon: "https://evil.example/i.png", badge: "//evil.example/b.png" });
-    expect(options.icon).toBe("/icons/icon-192x192.png");
-    expect(options).not.toHaveProperty("badge");
+  it.each(["https://evil.example/i.png", "//evil.example/i.png", "/\\evil.example/i.png", "/\t/evil.example/i.png"])(
+    "keeps the app icon and no badge for %j",
+    (url) => {
+      const [, options] = show({ title: "t", icon: url, badge: url });
+      expect(options.icon).toBe("/icons/icon-192x192.png");
+      expect(options).not.toHaveProperty("badge");
+    }
+  );
+
+  it("sends no sound flag or image it wasn't given", () => {
+    const [, options] = show({ title: "t", image: "/push/done.png" });
     expect(options).not.toHaveProperty("silent");
     expect(options).not.toHaveProperty("image");
   });
@@ -193,6 +200,8 @@ describe("push-sw.js", () => {
     ["/ws/browse/PU-1/", "https://plane.example/ws/browse/PU-1/"],
     ["https://evil.example/x", "https://plane.example/"],
     ["//evil.example/x", "https://plane.example/"],
+    ["/\\evil.example/x", "https://plane.example/"],
+    ["/\t/evil.example/x", "https://plane.example/"],
   ])("opens %s as %s", async (url, opened) => {
     const { handlers, self } = load();
     let done: Promise<unknown> = Promise.resolve();

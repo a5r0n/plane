@@ -252,6 +252,32 @@ def test_mention_in_a_comment_carries_the_comment(item, owner, pilot):
     assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"PU-1 · {pilot.display_name}: Can you check this?")]
 
 
+@pytest.mark.django_db(transaction=True)
+def test_mention_added_by_editing_a_comment_carries_the_comment(item, owner, pilot):
+    comment = IssueComment.objects.create(
+        issue=item, project=item.project, workspace=item.workspace, actor=pilot, comment_html="<p>Draft</p>"
+    )
+    subscribe(owner)
+    edited = f"<p>Can you check this? {mention(owner)[3:-4]}</p>"
+    IssueComment.objects.filter(pk=comment.pk).update(comment_html=edited)
+    sent = run(
+        "comment.activity.updated",
+        item,
+        pilot,
+        {"comment_html": edited},
+        {"comment_html": "<p>Draft</p>", "id": str(comment.id)},
+    )
+    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"PU-1 · {pilot.display_name}: Can you check this?")]
+
+
+@pytest.mark.django_db
+def test_a_mention_reads_as_the_name(item, owner, pilot):
+    IssueAssignee.objects.create(issue=item, assignee=owner, project=item.project, workspace=item.workspace)
+    subscribe(owner)
+    sent = comment_on(item, pilot, f"<p>{mention(pilot)[3:-4]} please look.</p>")
+    assert [d["body"] for _, d in sent] == [f"PU-1 · {pilot.display_name}: hey @{pilot.display_name} please look."]
+
+
 @pytest.mark.django_db
 def test_comment_with_no_text_falls_back_to_commented(item, owner, pilot):
     IssueAssignee.objects.create(issue=item, assignee=owner, project=item.project, workspace=item.workspace)
@@ -401,6 +427,16 @@ def test_finished_ignores_an_old_or_someone_elses_comment(item, owner, pilot):
 
 
 @pytest.mark.django_db
+def test_finished_ignores_a_comment_after_the_state_change(item, owner, pilot):
+    later = IssueComment.objects.create(
+        issue=item, project=item.project, workspace=item.workspace, actor=pilot, comment_html="<p>Afterthought.</p>"
+    )
+    IssueComment.objects.filter(pk=later.pk).update(created_at=timezone.now() + timedelta(minutes=1))
+    subscribe(owner)
+    assert [d["body"] for _, d in move(item, pilot, "Done")] == [f"PU-1 · Done by {pilot.display_name}"]
+
+
+@pytest.mark.django_db
 def test_agent_suffix_is_dropped_from_the_actor(item, owner, pilot):
     User.objects.filter(pk=pilot.pk).update(display_name="Pilot (agent)")
     pilot.refresh_from_db()
@@ -451,6 +487,19 @@ def test_first_sentence_reads_only_the_first_block():
     assert push.first_sentence("<p>Hi &amp; bye! More.</p><p>Next</p>") == "Hi & bye!"
     assert push.first_sentence("<p>v1.4.3 shipped</p>") == "v1.4.3 shipped"
     assert push.first_sentence("<p></p>") == ""
+
+
+@pytest.mark.parametrize(
+    "comment_html, expected",
+    [
+        ("<p>Use a flag, e.g. --dry-run. Then ship.</p>", "Use a flag, e.g. --dry-run."),
+        ("<p>Tabs vs. spaces: tabs. Done.</p>", "Tabs vs. spaces: tabs."),
+        ("<p>1. Approve the plan. 2. Merge.</p>", "1. Approve the plan."),
+        ("<p>Line one\nstill line one. Next.</p>", "Line one still line one."),
+    ],
+)
+def test_first_sentence_skips_abbreviations_list_numbers_and_source_newlines(comment_html, expected):
+    assert push.first_sentence(comment_html) == expected
 
 
 # ---------------------------------------------------------------- switches, keys, failures
