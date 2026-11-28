@@ -144,12 +144,13 @@ def test_matching_escapes_glob_characters_in_params():
 @pytest.mark.django_db
 class TestStepWrites:
     def test_unknown_type_or_missing_param_is_400(self, client, item):
-        for detail in ("wait: nope", "wait: ci"):
+        for detail, error in (("wait: nope", "unknown wait type"), ("wait: ci", "needs pr")):
             response = client.post(steps_url(item), {"title": "x", "detail": detail}, format="json")
             assert response.status_code == status.HTTP_400_BAD_REQUEST
-            assert "detail" in response.json()["error"] or "detail" in json.dumps(response.json())
+            assert error in json.dumps(response.json())
         response = set_path(client, item, [{"title": "x", "detail": "wait: ci pr=1 extra=2"}])
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "takes no extra" in json.dumps(response.json())
         assert not WorkItemStep.objects.exists()
 
     def test_a_valid_wait_is_taken(self, client, item):

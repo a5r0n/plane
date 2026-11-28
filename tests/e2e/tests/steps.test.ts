@@ -116,27 +116,46 @@ async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean, de
 describe("wait steps on the v1 API", () => {
   it("refuses an unknown wait type or a missing parameter", async () => {
     const itemId = (await api.call<{ id: string }>("POST", items, { name: "Steps E2E bad wait" })).id;
-    for (const detail of ["wait: nope", "wait: ci"]) {
-      await expect(api.call("POST", `${items}${itemId}/steps/`, { title: "w", detail })).rejects.toThrow(/400/);
-    }
+    const writes = ["wait: nope", "wait: ci"].map((detail) =>
+      expect(api.call("POST", `${items}${itemId}/steps/`, { title: "w", detail })).rejects.toThrow(/400/)
+    );
+    await Promise.all(writes);
   });
 
-  it("finishes a children wait when the item's last blocker closes", async () => {
-    const parent = (await api.call<{ id: string }>("POST", items, { name: "Steps E2E umbrella" })).id;
-    const child = (await api.call<{ id: string }>("POST", items, { name: "Steps E2E child" })).id;
-    await api.call("POST", `${items}${parent}/relations/`, { relation_type: "blocked_by", issues: [child] });
-    await api.call("POST", `${items}${parent}/steps/set-path/`, {
-      steps: [{ title: "wait for children", detail: "wait: children" }],
-    });
-    const read = () => api.call<Item>("GET", `${items}${parent}/?fields=steps,current_step`);
-    expect((await read()).steps[0].status).toBe("pending");
-
+  const completed = async () => {
     const listed = await api.call<{ results?: State[] } | State[]>("GET", `projects/${stack.projectId}/states/`);
     const states = Array.isArray(listed) ? listed : (listed.results ?? []);
     const done = states.find((state) => state.group === "completed");
-    await api.call("PATCH", `${items}${child}/`, { state: done?.id });
+    expect(done).toBeDefined();
+    return done!.id;
+  };
+  const create = async (name: string) => (await api.call<{ id: string }>("POST", items, { name })).id;
+  const block = (id: string, blocker: string) =>
+    api.call("POST", `${items}${id}/relations/`, { relation_type: "blocked_by", issues: [blocker] });
+  const waitForChildren = (id: string) =>
+    api.call("POST", `${items}${id}/steps/set-path/`, { steps: [{ title: "children", detail: "wait: children" }] });
+  const reader = (id: string) => () => api.call<Item>("GET", `${items}${id}/?fields=steps,current_step`);
 
+  it("finishes a children wait when the item's last blocker closes", async () => {
+    const [parent, child] = [await create("Steps E2E umbrella"), await create("Steps E2E child")];
+    await block(parent, child);
+    await waitForChildren(parent);
+    const read = reader(parent);
+    expect((await read()).steps[0].status).toBe("pending");
+
+    await api.call("PATCH", `${items}${child}/`, { state: await completed() });
     const item = await until(read, (value) => value.steps[0].status === "done");
     expect([item.steps[0].status, item.steps[0].note]).toEqual(["done", "all 1 blocking items closed"]);
+  });
+
+  it("finishes a children wait when a closed blocker is added", async () => {
+    const parent = await create("Steps E2E umbrella 2");
+    const child = (
+      await api.call<{ id: string }>("POST", items, { name: "Steps E2E closed", state: await completed() })
+    ).id;
+    await waitForChildren(parent);
+    await block(parent, child);
+    const item = await until(reader(parent), (value) => value.steps[0].status === "done");
+    expect(item.steps[0].status).toBe("done");
   });
 });

@@ -133,11 +133,13 @@ def decide(spec, issue_id, params):
     from plane.db.models import IssueActivity
 
     verbs = {spec[o]["verb"] for o in (DONE, FAILED, RESET) if spec.get(o)}
-    rows = IssueActivity.objects.filter(issue_id=issue_id, field=spec["field"], verb__in=verbs).order_by("-created_at")[
-        :SCAN
-    ]
+    rows = (
+        IssueActivity.objects.filter(issue_id=issue_id, field=spec["field"], verb__in=verbs)
+        .only("id", "issue_id", "field", "verb", "new_value", "comment", "actor_id", "created_at")
+        .order_by("-created_at")[:SCAN]
+    )
     candidates, same = [], spec.get("same")
-    for row in rows.only("id", "issue_id", "field", "verb", "new_value", "comment", "actor_id", "created_at"):
+    for row in rows:
         outcome = classify(spec, row, params)
         if outcome in (DONE, FAILED):
             if not same:

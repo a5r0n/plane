@@ -223,9 +223,9 @@ def _after(issue, actor_id, verb, old_value, new_value, step_id, slug, origin, n
 def record(request, issue, verb, comment, old_value, new_value, step_id=None):
     """One activity row and an updated_at bump in this transaction; the issue webhook after commit."""
     activity, now = _row(issue, request.user.id, verb, comment, old_value, new_value, step_id)
-    record_provenance([activity], request)
     slug, origin = request.parser_context["kwargs"]["slug"], base_host(request=request, is_app=True)
     _after(issue, request.user.id, verb, old_value, new_value, step_id, slug, origin, now)
+    record_provenance([activity], request)  # last: a wait it finishes writes after this row
 
 
 def write_step(issue, step, data, actor_id, agent):
