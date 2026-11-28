@@ -74,6 +74,32 @@ describe("shown verbs", () => {
   });
 });
 
+describe("rows as the webhook writes them", () => {
+  it("a merged row", () => {
+    const parts = describeGithubActivity({
+      verb: "merged",
+      new_value:
+        '{"pr": "https://github.com/a5r0n/squadron/pull/94", "head_sha": "d67dc774e19bf7f83740c1c57e09a250ca8d7d2b", "repo": "a5r0n/squadron", "login": "squadronapp[bot]", "merge_sha": "5170df439dcdb8220630c47c0281ff668a58e3af", "base": "main"}',
+    });
+    expect(parts).toEqual({
+      who: "squadronapp[bot]",
+      action: "merged",
+      pr: { url: "https://github.com/a5r0n/squadron/pull/94", label: "#94" },
+      suffix: "as",
+      sha: "5170df4",
+    });
+  });
+
+  it("a failed ci row", () => {
+    const parts = describeGithubActivity({
+      verb: "ci",
+      new_value:
+        '{"pr": "https://github.com/a5r0n/plane/pull/34", "head_sha": "f2b5f4717d5da331830f85a079d02ed02d2162d3", "verdict": "failed", "failed": ["E2E"]}',
+    });
+    expect(parts).toMatchObject({ who: "CI", action: "failed: E2E on", suffix: "at", sha: "f2b5f47" });
+  });
+});
+
 describe("hidden verbs", () => {
   it.each(["pushed", "draft", "comment", "checks", "base-moved", "something-new"])("%s renders nothing", (verb) => {
     expect(describeGithubActivity(row(verb, {}))).toBeNull();
