@@ -286,6 +286,75 @@ python -c "import base64; from cryptography.hazmat.primitives.asymmetric import 
 
 Changing the key pair makes every existing subscription fail; each device re-enables push once.
 
+## GitHub webhook
+
+`POST /api/github/webhook/` (`plane/ext/github/`) takes a GitHub App's webhooks and writes them as
+activity rows (field `github`) on the item of the PR they're about. The fork holds no GitHub key and
+calls no GitHub API: everything comes from the payloads.
+
+Env (see `apps/api/.env.example`):
+
+- `GITHUB_WEBHOOK_SECRET`: the App's webhook secret. Unset, the endpoint answers 404.
+- `GITHUB_WEBHOOK_REPOS`: `owner/repo=<project id>,...`. Events from other repos write nothing.
+- `GITHUB_WEBHOOK_ACTOR`: optional user id the rows are written as; null otherwise.
+- `GITHUB_WEBHOOK_CLIENT_AGENT`: the rows' provenance agent (default `github`); channel is `api`.
+
+The endpoint checks `X-Hub-Signature-256` (401 when bad or missing), answers a ping with 200 and
+queues anything else for celery with 202. Its body cap is 25 MB (GitHub's own limit), not
+`FILE_SIZE_LIMIT`; larger bodies get 413. The stock proxy still caps every body at its own
+`FILE_SIZE_LIMIT`, so behind it a default-branch push over that size loses `base-moved`.
+
+- **PR → item:** the item in the repo's project whose Links hold the exact PR url (the newest
+  link wins); only when no Link holds it, the item whose newest `deliver —` comment names it.
+- **Rows:** written directly, so no notifications. `old_value` is the delivery id: a redelivery
+  is skipped under an advisory lock. `new_value` is JSON with `pr`, `head_sha`, `login`, `repo`
+  and the verb's own keys; `comment` is a short line.
+- **Verbs:** pull_request closed → `merged` or `closed`, reopened → `reopened`, synchronize →
+  `pushed`, ready_for_review and converted_to_draft → `draft` (`draft` false or true); a
+  submitted review → `review`; a new PR comment or review comment → `comment`; a push to the
+  default branch → `base-moved`, with no item. Anything else writes nothing.
+- **CI:** workflow_run (requested, in_progress, completed), workflow_job (completed) and status write hidden
+  `checks` rows; a head sha finds its PR through the run's `pull_requests`, the heads seen in
+  pull_request events (kept in Redis for a day) or earlier rows. Once nothing is pending and 30 s
+  have passed since the last completion (or since the PR was marked ready), one `ci` row says
+  `passed`, `failed` (with the red job and context names) or `didn't run`, and a new one only
+  when that changes. Only the newest run of each workflow and trigger counts, and only its latest
+  attempt; a re-run seen through its jobs keeps the verdict pending until the run completes. A
+  draft holds every verdict, by the latest draft event received; a PR with no row showing it
+  ready holds only `didn't run`. A head the PR moved past whose only reds are cancellations gets
+  no verdict. CI on the default branch is ignored.
+- **Before the link:** an event whose PR has no item yet waits in Redis, retried every minute.
+  It's written once the PR is linked, or dropped an hour after it arrived.
+
+The v1 activity API and the workspace feed hide `checks` rows.
+
+## Activity feed
+
+`plane/ext/feed.py` serves `GET /api/v1/workspaces/{slug}/activities/`: activity rows across the
+workspace, from projects where the caller is an active member and that aren't archived. Rows have
+the Activity API's shape and hidden fields, plus `issue_identifier` (`EP-12`, `null` for a row with
+no item), oldest first. Epics' rows are included, as the per-item activity routes serve them.
+Read-only, no new tables or indexes.
+
+- `reader=new` starts a reader, bound to the API token that asked; another token gets 403
+  `READER_FORBIDDEN`. A reader lasts 10 minutes after its last call, then 410 `READER_GONE`.
+- A reader gets the rows from the last 10 minutes it hasn't acked: `{reader, batch, more, results}`.
+  `ack=<batch>` marks that batch delivered; an unacked batch is sent again, a stale ack is
+  ignored. A row is keyed by id and `created_at`, so a re-dated description row comes again.
+- A call overtaken by a newer call on the same reader returns empty (`batch` null) and records
+  nothing, even with rows waiting and possibly before its wait ends.
+- Each call updates its reader under a short per-reader lock (never across the wait). If the lock
+  stays busy for 3 seconds the call gets 409 `READER_BUSY`; retry it.
+- `since=<ISO datetime>` without a reader returns `{more, results}` from that time on.
+- `wait=0..25` holds the request until rows come, checking about once a second. Under the ASGI
+  worker a held request takes a thread, not the worker.
+- Filters, each a comma list: `project`, `field`, `exclude_field`, `agent` (provenance's agent).
+  `per_page` up to 100.
+
+Readers live in Django's cache (Redis), so losing Redis loses readers: clients start a new one and
+get the 10-minute window again. Rows committed more than 10 minutes after their `created_at` are
+never delivered.
+
 ## Epics
 
 An epic is a work item whose type has `is_epic` set. `plane.ext` creates one `Epic` type per
@@ -407,6 +476,11 @@ API token, project), then checks cross-service flows:
 - `tests/activity.test.ts`: the fork's activity routes, their `provenance` key and the provenance
   recorded on a step row. There's no celery worker in the stack, so comment rows and the
   provenance the task records are covered in pytest.
+- `tests/github.test.ts`: the GitHub webhook's signature check, ping and queueing; the rows it
+  writes need celery, so pytest covers them.
+- `tests/activity-feed.test.ts`: the workspace feed: a new reader, ack then an empty wait, a step
+  waking a held request, and a plain request served while more feed requests are held than there
+  are workers.
 
 Add a flow as a new `tests/<area>.test.ts`; `inject("stack")` gives it the user, workspace,
 project and API key. To run it locally (needs Node, pnpm and `uv`):

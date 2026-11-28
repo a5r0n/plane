@@ -6,6 +6,8 @@ from django.urls import path
 
 from plane.ext.activity import ActivityDetailAPIEndpoint, ActivityListAPIEndpoint
 from plane.ext.epics.urls import epic_patterns
+from plane.ext.feed import WorkspaceActivityFeedEndpoint
+from plane.ext.github.views import webhook as github_webhook
 from plane.ext.pages import ProjectPageAPIEndpoint
 from plane.ext.properties import (
     ItemCustomFieldsEndpoint,
@@ -69,6 +71,7 @@ def step_patterns():
 
 
 urlpatterns = [
+    path("github/webhook/", github_webhook, name="squadron-github-webhook"),
     *(
         path(
             PROJECT + tail,
@@ -89,6 +92,11 @@ urlpatterns = [
         PAGES + "<uuid:page_id>/archive/",
         ProjectPageAPIEndpoint.as_view({"post": "archive", "delete": "unarchive"}),
         name="squadron-project-page-archive",
+    ),
+    path(
+        "v1/workspaces/<str:slug>/activities/",
+        WorkspaceActivityFeedEndpoint.as_view(http_method_names=["get"]),
+        name="squadron-workspace-activities",
     ),
     path(
         "v1/workspaces/<str:slug>/work-items/search/",
