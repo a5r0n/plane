@@ -1,0 +1,10 @@
+{
+  "ci": {
+    "params": ["pr"],
+    "field": "github",
+    "same": "head_sha",
+    "done": {"verb": "ci", "json": {"pr": "*/pull/{pr}", "verdict": "passed"}, "note": "CI passed at {head_sha:.7}"},
+    "failed": {"verb": "ci", "json": {"pr": "*/pull/{pr}", "verdict": "failed"}, "note": "CI failed: {failed}"},
+    "reset": {"verb": "pushed", "json": {"pr": "*/pull/{pr}"}}
+  }
+}

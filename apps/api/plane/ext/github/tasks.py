@@ -14,6 +14,7 @@ from django.utils import timezone
 from plane.db.models import IssueActivity
 from plane.ext.github import cache, ci, config, events, match
 from plane.ext.models import ActivityProvenance
+from plane.ext.waits.core import on_activity
 
 log = logging.getLogger("plane.ext.github")
 
@@ -40,6 +41,7 @@ def _write(project_id, issue_id, verb, value, line, old_value):
     ActivityProvenance.objects.create(
         activity=activity, channel=ActivityProvenance.Channel.API, client_agent=config.client_agent()
     )
+    on_activity([activity])
     return activity
 
 

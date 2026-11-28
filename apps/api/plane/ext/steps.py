@@ -18,13 +18,14 @@ from plane.api.views.base import BaseAPIView
 from plane.api.views.issue import IssueDetailAPIEndpoint, WorkspaceIssueAPIEndpoint
 from plane.app.permissions import ProjectEntityPermission
 from plane.bgtasks.webhook_task import webhook_activity
-from plane.db.models import Issue, IssueActivity, WorkspaceMember
+from plane.db.models import Issue, IssueActivity, Workspace, WorkspaceMember
 from plane.ext.epics.routes import CYCLE, MODULE, P, W
-from plane.ext.models import WorkItemStep
+from plane.ext.models import ActivityProvenance, WorkItemStep
 from plane.ext.provenance import record_provenance
 from plane.ext.properties import CustomFieldsMixin
 from plane.ext.rows import issue_rows
 from plane.ext.session import Session
+from plane.ext.waits import core as waits
 from plane.utils.host import base_host
 
 STEP_FIELDS = ("steps", "current_step")
@@ -69,6 +70,13 @@ class StepInputSerializer(serializers.ModelSerializer):
         workspace_id = self.context["workspace_id"]
         if not WorkspaceMember.objects.filter(workspace_id=workspace_id, member_id=value, is_active=True).exists():
             raise serializers.ValidationError("actor must be an active member of the workspace")
+        return value
+
+    def validate_detail(self, value):
+        try:
+            waits.validate(value)
+        except waits.WaitError as exc:
+            raise serializers.ValidationError(str(exc)) from None
         return value
 
 
@@ -173,14 +181,13 @@ def renumber(steps):
     WorkItemStep.objects.bulk_update(steps, ["sort_order"])
 
 
-def record(request, issue, verb, comment, old_value, new_value, step_id=None):
-    """One activity row and an updated_at bump in this transaction; the issue webhook after commit."""
+def _row(issue, actor_id, verb, comment, old_value, new_value, step_id):
     now = timezone.now()
     activity = IssueActivity.objects.create(
         issue_id=issue.id,
         project_id=issue.project_id,
         workspace_id=issue.workspace_id,
-        actor_id=request.user.id,
+        actor_id=actor_id,
         verb=verb,
         field="step",
         old_value=None if old_value is None else json.dumps(old_value),
@@ -190,10 +197,12 @@ def record(request, issue, verb, comment, old_value, new_value, step_id=None):
         new_identifier=step_id if verb != "deleted" else None,
         epoch=int(now.timestamp()),
     )
-    record_provenance([activity], request)
+    return activity, now
+
+
+def _after(issue, actor_id, verb, old_value, new_value, step_id, slug, origin, now):
     # a queryset update: never touches state, assignees or anything else on the item
     Issue.all_objects.filter(pk=issue.id).update(updated_at=now)
-    slug, origin = request.parser_context["kwargs"]["slug"], base_host(request=request, is_app=True)
     transaction.on_commit(
         lambda: webhook_activity.delay(
             event="issue",
@@ -201,7 +210,7 @@ def record(request, issue, verb, comment, old_value, new_value, step_id=None):
             field="step",
             old_value=old_value,
             new_value=new_value,
-            actor_id=str(request.user.id),
+            actor_id=str(actor_id) if actor_id else None,
             slug=slug,
             current_site=origin,
             event_id=str(issue.id),
@@ -209,6 +218,33 @@ def record(request, issue, verb, comment, old_value, new_value, step_id=None):
             new_identifier=step_id if verb != "deleted" else None,
         )
     )
+
+
+def record(request, issue, verb, comment, old_value, new_value, step_id=None):
+    """One activity row and an updated_at bump in this transaction; the issue webhook after commit."""
+    activity, now = _row(issue, request.user.id, verb, comment, old_value, new_value, step_id)
+    record_provenance([activity], request)
+    slug, origin = request.parser_context["kwargs"]["slug"], base_host(request=request, is_app=True)
+    _after(issue, request.user.id, verb, old_value, new_value, step_id, slug, origin, now)
+
+
+def write_step(issue, step, data, actor_id, agent):
+    """Update a step without a request (Plane finishing a wait): the same row, bump and webhook as a PATCH."""
+    old = step_data(step)
+    apply_fields(step, data)
+    step.save()
+    new = step_data(step)
+    changed = [key for key in StepInputSerializer.Meta.fields if old.get(key) != new.get(key)]
+    if not changed:
+        return
+    step_id = str(step.id)
+    comment = f"updated step {step.title!r}: {', '.join(changed)}"
+    activity, now = _row(issue, actor_id, "updated", comment, old, new, step_id)
+    ActivityProvenance.objects.create(
+        activity=activity, channel=ActivityProvenance.Channel.API, client_agent=agent[:255]
+    )
+    slug = Workspace.objects.values_list("slug", flat=True).get(pk=issue.workspace_id)
+    _after(issue, actor_id, "updated", old, new, step_id, slug, base_host(request=None, is_app=True), now)
 
 
 def _error(message, code=status.HTTP_400_BAD_REQUEST):

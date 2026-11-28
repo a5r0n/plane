@@ -103,3 +103,40 @@ describe("work item steps on the web app's session routes", () => {
     expect(await summary()).toMatchObject({ done: 1, total: 1, current: null });
   });
 });
+
+type State = { id: string; group: string };
+
+async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean, deadline = Date.now() + 20_000) {
+  const value = await read();
+  if (ready(value) || Date.now() > deadline) return value;
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  return until(read, ready, deadline);
+}
+
+describe("wait steps on the v1 API", () => {
+  it("refuses an unknown wait type or a missing parameter", async () => {
+    const itemId = (await api.call<{ id: string }>("POST", items, { name: "Steps E2E bad wait" })).id;
+    for (const detail of ["wait: nope", "wait: ci"]) {
+      await expect(api.call("POST", `${items}${itemId}/steps/`, { title: "w", detail })).rejects.toThrow(/400/);
+    }
+  });
+
+  it("finishes a children wait when the item's last blocker closes", async () => {
+    const parent = (await api.call<{ id: string }>("POST", items, { name: "Steps E2E umbrella" })).id;
+    const child = (await api.call<{ id: string }>("POST", items, { name: "Steps E2E child" })).id;
+    await api.call("POST", `${items}${parent}/relations/`, { relation_type: "blocked_by", issues: [child] });
+    await api.call("POST", `${items}${parent}/steps/set-path/`, {
+      steps: [{ title: "wait for children", detail: "wait: children" }],
+    });
+    const read = () => api.call<Item>("GET", `${items}${parent}/?fields=steps,current_step`);
+    expect((await read()).steps[0].status).toBe("pending");
+
+    const listed = await api.call<{ results?: State[] } | State[]>("GET", `projects/${stack.projectId}/states/`);
+    const states = Array.isArray(listed) ? listed : (listed.results ?? []);
+    const done = states.find((state) => state.group === "completed");
+    await api.call("PATCH", `${items}${child}/`, { state: done?.id });
+
+    const item = await until(read, (value) => value.steps[0].status === "done");
+    expect([item.steps[0].status, item.steps[0].note]).toEqual(["done", "all 1 blocking items closed"]);
+  });
+});

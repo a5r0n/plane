@@ -137,6 +137,26 @@ never change. The item read (`work-items/<id>/` and `work-items/<KEY-N>/`) retur
 `current_step` when `fields` asks for them. PQL `stepActor` matches the current step's actor:
 `!=` and `NOT IN` include items with no current step, `IS NULL` is a current step without an actor.
 
+**Wait steps** (`plane/ext/waits/`): a line `wait: <type> k=v ...` in a step's detail makes Plane
+finish the step when its event lands in the activity log. A write naming an unknown type, a missing
+or an unknown parameter is refused with 400. Only the current step is ever finished, through the same
+update as a PATCH (one `step` row with provenance `api` / `wait:<type>`, the `updated_at` bump and
+the webhook; state and assignees untouched). Two triggers: an activity row is written (the hook runs
+in `record_provenance` and the GitHub webhook's row writer, and a failure there is logged, never
+breaking the write), or a wait step becomes current, when the newest matching row decides at once.
+A failed wait is judged again only on a new event of its type, so a manual failure stays.
+
+- Configured types: `waits/types.json`, extended or overridden by the JSON file at
+  `SQUADRON_WAIT_TYPES`. A type names `params`, a `field`, and `done`, `failed` and `reset`
+  matchers: a `verb` plus `fnmatch` patterns on `new_value` or its JSON keys, with `{param}` filled
+  in (glob characters escaped); `note` is a template over the row's JSON keys (lists joined with
+  `, `). With `same: <key>`, a verdict counts only when its key equals the newest reset row's.
+- `ci pr=<n>`: the PR's `github` `ci` row; `passed` → done, `failed` → failed with the failing
+  checks in the note, `didn't run` → no change; a `pushed` row sets a failed wait back to pending,
+  and a verdict for a head pushed over is ignored.
+- `children` (plug-in): done once the item has at least one `blocked_by` and every blocker is in a
+  `completed` or `cancelled` state; judged on blocker state changes and relation changes.
+
 The web app uses the same routes with session auth, under
 `/api/workspaces/<slug>/projects/<id>/issues/<item id>/steps/` (`set-path/`, `reorder/`,
 `<step id>/`). Its work item list rows carry `step_summary`: `{done, total, current}` (done counts
