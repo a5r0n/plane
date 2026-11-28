@@ -77,23 +77,35 @@ def parse_actions(text):
     return out
 
 
-def parse(detail):
-    """{"actions": [...], "done": [...], "failed": [...]}, holding only the lines the detail has."""
+def parse(detail, strict=True):
+    """{"actions": [...], "done": [...], "failed": [...]}, holding only the lines the detail has.
+    Not strict, a bad line is logged and left out instead of raising."""
     found = {}
+
+    def keep(key, read):
+        try:
+            if key in found:
+                raise EffectError(f"a step takes one {'actions' if key == 'actions' else f'on {key}'} line")
+            found[key] = read()
+        except EffectError as exc:
+            if strict:
+                raise
+            log.warning("step line ignored: %s", exc)
+
     for match in ACTIONS_RE.finditer(detail or ""):
-        if "actions" in found:
-            raise EffectError("a step takes one actions line")
-        found["actions"] = parse_actions(match.group(1))
+        keep("actions", lambda m=match: parse_actions(m.group(1)))
     for match in ON_RE.finditer(detail or ""):
         outcome, text = match.group(1), match.group(2)
         if outcome not in OUTCOMES:
             if _effect_shaped(text):
-                raise EffectError(f"on {outcome}: unknown outcome; use on done or on failed")
+                keep(outcome, lambda o=outcome: _unknown_outcome(o))
             continue  # prose such as "on main: run the tests"
-        if outcome in found:
-            raise EffectError(f"a step takes one on {outcome} line")
-        found[outcome] = parse_effects(text)
+        keep(outcome, lambda t=text: parse_effects(t))
     return found
+
+
+def _unknown_outcome(outcome):
+    raise EffectError(f"on {outcome}: unknown outcome; use on done or on failed")
 
 
 def parse_lines(lines):
@@ -117,11 +129,7 @@ def validate(detail, project_id):
 
 def resolve(detail, actor_id):
     """A step's lines over the person defaults when its actor is one of the configured people."""
-    try:
-        own = parse(detail)
-    except EffectError as exc:
-        log.warning("step lines ignored: %s", exc)
-        own = {}
+    own = parse(detail, strict=False)
     settings = config.settings()
     base = {}
     if actor_id and str(actor_id) in settings.get("people", []):

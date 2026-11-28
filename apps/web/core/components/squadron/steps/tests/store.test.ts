@@ -105,6 +105,27 @@ describe("StepsStore", () => {
     await expect(store.press(ref, a.id, { label: "Ok", outcome: "done", note: false })).resolves.toEqual(saved);
   });
 
+  it("refetches the item after a plain finish or failure, not after other edits", async () => {
+    const a = step();
+    const update = vi.fn();
+    const onItemChanged = vi.fn();
+    const store = new StepsStore(api({ list: vi.fn().mockResolvedValue([a]), update }), undefined, onItemChanged);
+    await store.fetch(ref);
+    update.mockResolvedValueOnce({ ...a, title: "renamed" });
+    await store.update(ref, a.id, { title: "renamed" });
+    update.mockResolvedValueOnce({ ...a, status: "skipped" });
+    await store.update(ref, a.id, { status: "skipped" });
+    await Promise.resolve();
+    expect(onItemChanged).not.toHaveBeenCalled();
+    update.mockResolvedValueOnce({ ...a, status: "failed", note: "broke" });
+    await store.update(ref, a.id, { status: "failed", note: "broke" });
+    await vi.waitFor(() => expect(onItemChanged).toHaveBeenCalledTimes(1));
+    update.mockResolvedValueOnce({ ...a, status: "done" });
+    await store.update(ref, a.id, { status: "done" });
+    await vi.waitFor(() => expect(onItemChanged).toHaveBeenCalledTimes(2));
+    expect(onItemChanged).toHaveBeenCalledWith(ref);
+  });
+
   it("inserts a new step at its position", async () => {
     const [a, b] = [step(), step()];
     const added = step({ title: "middle" });

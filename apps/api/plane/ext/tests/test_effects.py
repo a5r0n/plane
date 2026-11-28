@@ -566,3 +566,101 @@ def test_session_routes_read_and_press(
     row = rows(item, "assignees").filter(new_value="pilot-bot").get()
     prov = ActivityProvenance.objects.get(activity=row)
     assert (prov.channel, prov.client_agent) == ("app", "effect:button:Approve")
+
+
+# a recheck's fixes
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "rel, first, statuses",
+    [("next", 0, ["pending", "skipped", "pending"]), ("previous", 2, ["done", "skipped", "pending"])],
+)
+def test_assign_passes_over_skipped_steps(
+    client, item, create_user, agent, rel, first, statuses, django_capture_on_commit_callbacks
+):
+    actors = [agent, create_user, agent]
+    outcome = "done" if rel == "next" else "failed"
+    entries = [{"title": f"s{i}", "actor": str(a.id), "status": s} for i, (a, s) in enumerate(zip(actors, statuses))]
+    entries[first]["detail"] = f"on {outcome}: assign={rel}"
+    set_path(client, item, entries)
+    body = {"status": outcome, **({"note": "broke"} if outcome == "failed" else {})}
+    with django_capture_on_commit_callbacks(execute=True):
+        client.patch(steps_url(item, f"{path(item)[first].id}/"), body, format="json")
+    assert assignees(item) == [str(agent.id)]  # not the skipped step's actor
+
+
+@pytest.mark.django_db
+def test_leaving_failed_without_a_note_clears_it(client, item, create_user, django_capture_on_commit_callbacks):
+    failed = {"title": "Build", "status": "failed", "note": "old failure", "detail": "on done: comment"}
+    set_path(client, item, [failed])
+    step = path(item)[0]
+    client.patch(steps_url(item, f"{step.id}/"), {"status": "pending"}, format="json")
+    assert path(item)[0].note == ""
+    client.patch(steps_url(item, f"{step.id}/"), {"status": "failed", "note": "again"}, format="json")
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client.patch(steps_url(item, f"{step.id}/"), {"status": "done"}, format="json")
+    assert response.data["note"] == ""
+    assert not IssueComment.objects.filter(issue=item).exists()
+    client.patch(steps_url(item, f"{step.id}/"), {"note": "kept on a done step"}, format="json")
+    assert path(item)[0].note == "kept on a done step"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "first", [{"status": "done"}, {"status": "skipped"}, {"status": "failed", "note": "changes asked"}]
+)
+def test_a_press_needs_a_pending_step(client, item, create_user, agent, people, tasks, first):
+    step = approval_path(client, item, create_user, agent, **first)[1]
+    response = press(client, item, step, action="Request changes", note="stale tab")
+    assert response.status_code == 400 and "already" in json.dumps(response.data["action"])
+    after = path(item)[1]
+    assert (after.status, after.note) == (first["status"], first.get("note", ""))
+    assert not IssueComment.objects.filter(issue=item).exists()
+
+
+@pytest.fixture
+def guest(project):
+    user = User.objects.create(email="guest@example.com", display_name="guest", username="guest")
+    WorkspaceMember.objects.create(workspace=project.workspace, member=user, role=5)
+    ProjectMember.objects.create(project=project, member=user, role=5, is_active=True)
+    return user
+
+
+@pytest.mark.django_db
+def test_a_guest_is_never_assigned(client, item, create_user, agent, guest, django_capture_on_commit_callbacks):
+    response = client.post(steps_url(item), {"title": "x", "detail": "on done: assign=guest"}, format="json")
+    assert response.status_code == 400 and "not next, previous or a member" in json.dumps(response.data)
+    set_path(
+        client,
+        item,
+        [{"title": "Build", "detail": "on done: assign=next"}, {"title": "Look", "actor": str(guest.id)}],
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        client.patch(steps_url(item, f"{path(item)[0].id}/"), {"status": "done"}, format="json")
+    assert assignees(item) == [str(create_user.id)]
+    # made a guest after the line was written
+    set_path(client, item, [{"title": "Ship", "detail": "on done: assign=pilot-bot"}])
+    ProjectMember.objects.filter(project=item.project, member=agent).update(role=5)
+    with django_capture_on_commit_callbacks(execute=True):
+        client.patch(steps_url(item, f"{path(item)[0].id}/"), {"status": "done"}, format="json")
+    assert assignees(item) == [str(create_user.id)]
+
+
+@pytest.mark.unit
+def test_parse_not_strict_drops_only_the_bad_line():
+    detail = "actions: Ship=done\non done: label=x\non failed: comment"
+    with pytest.raises(effects.EffectError):
+        effects.parse(detail)
+    assert effects.parse(detail, strict=False) == {
+        "actions": [{"label": "Ship", "outcome": "done", "note": False}],
+        "failed": [("comment", None)],
+    }
+
+
+@pytest.mark.django_db
+def test_one_bad_own_line_keeps_the_rest_over_the_defaults(create_user, people):
+    detail = "on done: state=Review\non maybe: state=Done"  # an older line validation would refuse now
+    resolved = effects.resolve(detail, create_user.id)
+    assert resolved["done"] == [("state", "Review")]
+    assert [a["label"] for a in resolved["actions"]] == ["Approve", "Request changes"]

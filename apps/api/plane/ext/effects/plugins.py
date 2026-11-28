@@ -25,10 +25,15 @@ def find_state(project_id, name):
 
 
 def find_member(project_id, value):
-    """The user id of an active project member named by id or display name, else None."""
+    """The user id of an active project member or admin named by id or display name, else None."""
     from plane.db.models import ProjectMember
 
-    members = ProjectMember.objects.filter(project_id=project_id, is_active=True, member__is_active=True)
+    members = ProjectMember.objects.filter(
+        project_id=project_id,
+        is_active=True,
+        member__is_active=True,
+        role__gte=15,  # guests can't be assigned
+    )
     try:
         found = members.filter(member_id=uuid.UUID(value))
     except ValueError:
@@ -71,7 +76,12 @@ class Assign:
         if value not in self.RELATIVE:
             return find_member(ctx.issue.project_id, value)
         ids = [step.id for step in ctx.path]
-        index = ids.index(ctx.step.id) + self.RELATIVE[value] if ctx.step.id in ids else -1
+        if ctx.step.id not in ids:
+            return None
+        delta = self.RELATIVE[value]
+        index = ids.index(ctx.step.id) + delta
+        while 0 <= index < len(ctx.path) and ctx.path[index].status == "skipped":  # skipped steps won't act
+            index += delta
         actor_id = ctx.path[index].actor_id if 0 <= index < len(ctx.path) else None
         return find_member(ctx.issue.project_id, str(actor_id)) if actor_id else None  # project members only
 

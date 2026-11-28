@@ -192,6 +192,8 @@ def mark_steps(response):
 
 
 def apply_fields(step, data):
+    if step.status == "failed" and data.get("status", "failed") != "failed" and "note" not in data:
+        step.note = ""  # the failure note doesn't carry over to the step's next outcome
     for field, value in data.items():
         if field == "actor":
             step.actor_id = value
@@ -335,6 +337,8 @@ class StepListCreateEndpoint(StepBase):
 def press(step, body):
     """A button press {"action", "note"} as the step write it stands for, and its cause."""
     label = body.get("action")
+    if step.status != "pending":
+        raise serializers.ValidationError({"action": [f"this step is already {step.status}"]})
     found = next((a for a in effects.actions_of(step.detail, step.actor_id) if a["label"] == label), None)
     if found is None:
         raise serializers.ValidationError({"action": [f"no button {label!r} on this step"]})

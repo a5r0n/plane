@@ -11,6 +11,7 @@ import type { TStepsApi } from "./service";
 import type { TStep, TStepAction, TStepInput, TStepSummary } from "./types";
 
 type TRef = { slug: string; projectId: string; issueId: string };
+const FINISHED = new Set(["done", "failed"]);
 
 /** Each work item's path, with optimistic writes that roll back on failure. */
 export class StepsStore {
@@ -21,7 +22,7 @@ export class StepsStore {
   constructor(
     private api: TStepsApi,
     private onSummary: (issueId: string, summary: TStepSummary | null) => void = () => {},
-    // A pressed button can change the item itself (state, assignees, comments).
+    // A finish can run effects that change the item itself (state, assignees, comments).
     private onItemChanged: (ref: TRef) => Promise<unknown> | void = () => {}
   ) {
     makeObservable(this, {
@@ -84,6 +85,7 @@ export class StepsStore {
       issueId,
       (this.stepsByIssue[issueId] ?? []).map((step) => (step.id === stepId ? saved : step))
     );
+    if (data.status && FINISHED.has(saved.status)) this.itemChanged({ slug, projectId, issueId });
     return saved;
   };
 
@@ -99,11 +101,16 @@ export class StepsStore {
       issueId,
       (this.stepsByIssue[issueId] ?? []).map((step) => (step.id === stepId ? saved : step))
     );
+    this.itemChanged(ref);
+    return saved;
+  };
+
+  // Refetch the item in the background; a failed refetch leaves the saved step alone.
+  private itemChanged(ref: TRef) {
     void Promise.resolve()
       .then(() => this.onItemChanged(ref))
       .catch(() => undefined);
-    return saved;
-  };
+  }
 
   remove = async ({ slug, projectId, issueId }: TRef, stepId: string) => {
     const next = (this.stepsByIssue[issueId] ?? []).filter((step) => step.id !== stepId);

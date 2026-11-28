@@ -166,14 +166,18 @@ failure stays.
 **Buttons and outcome effects** (`plane/ext/effects/`): in a step's detail, `actions: Label=outcome[+note], ...`
 names buttons (`done` or `failed`; `failed` always needs a note), and `on done: ...` / `on failed: ...`
 name effects: `state=<state name>`, `assign=next|previous|<member>` (the actor of the next or previous
-step, or a project member by id or display name; it replaces the assignees) and `comment` (the step's
+step, passing over skipped steps, or a project member or admin by id or display name, never a guest;
+it replaces the assignees) and `comment` (the step's
 note as a comment). Only lowercase `on done`/`on failed` count; another `on <word>:` line is prose
 unless it reads like effects, then 400. A write with a malformed line, an unknown state or a
-non-member gets 400; a detail resent unchanged is never refused.
+non-member gets 400; a detail resent unchanged is never refused. On read, a bad line kept from
+before is ignored on its own; the step's other lines still count. A step leaving `failed` without a
+new `note` loses its failure note.
 
 - Every step read has `actions` (`[{label, outcome, note}]`, `[]` when none), defaults applied.
   `PATCH steps/<id>/ {"action": <label>, "note": ...}` presses one: it finishes the step as that
-  outcome; an unknown label or a missing note gets 400 (`{"action": [...]}` / `{"note": [...]}`).
+  outcome; an unknown label, a step that isn't `pending`, or a missing note gets 400
+  (`{"action": [...]}` / `{"note": [...]}`).
 - Effects run on every finish from `pending` or `failed` to `done` or `failed` (a button, a PATCH, a
   set-path, a wait), as the finishing user (a wait: the step's last writer), after the step's row.
   Each change is a normal activity row and webhook, with provenance agent `effect:<cause>`
@@ -181,7 +185,7 @@ non-member gets 400; a detail resent unchanged is never refused.
 - An item in a `completed` or `cancelled` state, or a state named in `hold`, is never changed; the
   step still finishes. A failing effect is logged and skipped: the finish and the other effects stay.
   A state or member gone since the write is skipped, and so is `next`/`previous` naming someone
-  outside the project.
+  outside the project or a guest.
 - Effects may finish waits whose effects run too, up to `max_hops` (5) deep: the provenance header
   carries `hop`, and a finish at the cap runs no effects.
 - Defaults: `effects/defaults.json` (`people`, `hold`, `max_hops`, and the `person` lines), its
@@ -189,7 +193,8 @@ non-member gets 400; a detail resent unchanged is never refused.
   `people` gets the `person` lines under its own (a line of its own wins). `people` is empty by
   default, so the defaults do nothing until configured. A bad override file is logged and ignored.
 - Web: on the current step, buttons replace Finish / Failed (Skip stays; Retry stays on a failed
-  step); a `note` button opens the note form. After a press the item is fetched again.
+  step); a `note` button opens the note form. After a press, Finish, Failed or a Mark done/failed the
+  item is fetched again, since effects may have changed it.
 
 The web app uses the same routes with session auth, under
 `/api/workspaces/<slug>/projects/<id>/issues/<item id>/steps/` (`set-path/`, `reorder/`,
