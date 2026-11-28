@@ -48,6 +48,7 @@ MENTION = re.compile(
     r"<mention-component\b[^>]*\bentity_identifier=[\"']([^\"']+)[\"'][^>]*>(?:\s*</mention-component\s*>)?", re.I
 )
 PRE = re.compile(r"(<pre\b[^>]*>.*?</pre\s*>)", re.I | re.S)
+TAG_OR_NEWLINE = re.compile(r"<[^>]*>|\n")
 END = re.compile(r"[.!?]+(?=\s|$)")
 # a period after these doesn't end a sentence
 ABBREVIATIONS = {"e.g", "i.e", "vs", "cf", "etc", "approx"}
@@ -216,6 +217,11 @@ def cut(text, limit=LIMIT):
     return (head[:space] if space > 0 else head).rstrip(" ,;:-") + "…"
 
 
+def code_line(match):
+    """Inside a code block: a tag on one line, a newline in its text a line break."""
+    return "<br>" if match.group() == "\n" else " ".join(match.group().split())
+
+
 def user_id(text):
     try:
         return str(uuid.UUID(text))
@@ -227,7 +233,7 @@ def lines(comment_html):
     """The comment's text, one entry per paragraph, list item or line break; mentions read @name."""
     # source whitespace is one space, except a code block's line breaks
     source = "".join(
-        part.replace("\n", "<br>") if PRE.fullmatch(part) else " ".join(part.split())
+        TAG_OR_NEWLINE.sub(code_line, part) if PRE.fullmatch(part) else " ".join(part.split())
         for part in PRE.split(comment_html or "")
     )
     ids = {user_id(i) for i in MENTION.findall(source)} - {None}
@@ -246,8 +252,10 @@ def first_sentence(comment_html):
     for end in END.finditer(first):
         words = first[: end.start()].split()
         word = words[-1].lstrip("(").lower() if words else ""
-        # a list number opening the line or following a colon
-        if word.isdigit() and (len(words) == 1 or words[-2].endswith(":")):
+        # a list number opening the line, or "1." after a colon when a "2." follows
+        if word.isdigit() and len(words) == 1:
+            continue
+        if word == "1" and words[-2].endswith(":") and re.search(r"\s2\.(\s|$)", first[end.end() :]):
             continue
         # "etc." ends a sentence only before a capital
         if word == "etc" and not first[end.end() :].lstrip()[:1].isupper():

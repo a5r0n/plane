@@ -497,6 +497,10 @@ def test_first_sentence_reads_only_the_first_block():
         ("<p>1. Approve the plan. 2. Merge.</p>", "1. Approve the plan."),
         ("<p>Line one\nstill line one. Next.</p>", "Line one still line one."),
         ("<p>Two options: 1. Redis. 2. Memory.</p>", "Two options: 1. Redis."),
+        ("<p>Tests passed: 67. Deploying now.</p>", "Tests passed: 67."),
+        ("<p>Exit code: 1. Retrying.</p>", "Exit code: 1."),
+        ("<p>Open items: 0. Ready to merge.</p>", "Open items: 0."),
+        ("<p>Fixed in version: 2024. Please check.</p>", "Fixed in version: 2024."),
         ("<p>We need logs, metrics, etc. The rest can wait.</p>", "We need logs, metrics, etc."),
         ("<p>Logs, metrics, etc. and more. Then ship.</p>", "Logs, metrics, etc. and more."),
     ],
@@ -506,6 +510,7 @@ def test_first_sentence_skips_abbreviations_list_numbers_and_source_newlines(com
 
 
 def test_a_code_block_keeps_its_lines():
+    assert push.lines('<pre\nclass="x"><code>$ ls</code></pre>') == ["$ ls"]
     assert push.lines("<pre><code>$ make test\nFAILED 3\nFAILED 4</code></pre><p>Fixed.</p>") == [
         "$ make test",
         "FAILED 3",
