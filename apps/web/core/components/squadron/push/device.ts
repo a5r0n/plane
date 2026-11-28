@@ -37,6 +37,13 @@ async function currentSubscription(): Promise<PushSubscription | null> {
   return registration.pushManager.getSubscription();
 }
 
+// Fetches the push worker again, so a changed one reaches devices that already have push on.
+export async function updatePushWorker(): Promise<void> {
+  if (!pushSupported()) return;
+  const registration = await navigator.serviceWorker.getRegistration("/");
+  if (registration?.active?.scriptURL.endsWith(PUSH_SW)) await registration.update();
+}
+
 // On only when the server holds this browser's endpoint for the signed-in user.
 export async function pushStatus(api: TPushApi): Promise<TPushStatus> {
   if (!pushSupported()) return "unsupported";

@@ -6,10 +6,12 @@
 
 import json
 import time
+from datetime import timedelta
 from contextlib import contextmanager
 from unittest import mock
 
 import pytest
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from plane.bgtasks.issue_activities_task import issue_activity
@@ -27,7 +29,7 @@ from plane.db.models import (
     WorkspaceMember,
 )
 from plane.ext import push
-from plane.ext.models import PushSettings, PushSubscription
+from plane.ext.models import PushSettings, PushSubscription, WorkItemStep
 from plane.ext.tests.conftest import make_issue, make_project
 
 KEYS = {
@@ -135,8 +137,8 @@ def test_assigned_by_someone_else_is_needs_you(item, owner, pilot):
     assert len(sent) == 1
     user_id, data = sent[0]
     assert user_id == owner.id
-    assert data["title"] == "PU-1 Ship push"
-    assert data["body"] == f"{pilot.display_name} assigned you"
+    assert data["title"] == "Ship push"
+    assert data["body"] == f"PU-1 · Needs you: {pilot.display_name} assigned you"
     assert data["url"] == f"/{item.workspace.slug}/browse/PU-1/"
     assert data["tag"] == str(item.id)
 
@@ -162,7 +164,7 @@ def test_created_already_assigned_over_the_api(clients, project, owner, pilot):
     issue_id = response.data["id"]
     assert IssueSubscriber.objects.filter(issue_id=issue_id, subscriber=owner).exists()
     assert Notification.objects.filter(entity_identifier=issue_id, receiver=owner).exists()
-    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"{pilot.display_name} assigned you")]
+    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"PU-1 · Needs you: {pilot.display_name} assigned you")]
 
 
 def mention(user):
@@ -178,7 +180,7 @@ def test_mention_in_description_is_needs_you(item, owner, pilot):
     sent = run(
         "issue.activity.updated", item, pilot, {"description_html": mention(owner)}, {"description_html": "<p></p>"}
     )
-    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"{pilot.display_name} mentioned you")]
+    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"PU-1 · {pilot.display_name} mentioned you")]
 
 
 @pytest.mark.django_db(transaction=True)
@@ -213,7 +215,7 @@ def test_created_with_the_project_default_assignee(clients, project, owner, pilo
     assert IssueAssignee.objects.filter(issue_id=issue_id, assignee=owner).exists()
     assert IssueSubscriber.objects.filter(issue_id=issue_id, subscriber=owner).exists()
     assert Notification.objects.filter(entity_identifier=issue_id, receiver=owner).exists()
-    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"{pilot.display_name} assigned you")]
+    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"PU-1 · Needs you: {pilot.display_name} assigned you")]
 
 
 @pytest.mark.django_db
@@ -226,22 +228,36 @@ def test_mention_rows_queue_a_push_without_activities(item, owner, pilot):
     assert queued.call_args.kwargs["activities"] == []
 
 
-@pytest.mark.django_db
-def test_comment_on_assigned_item_is_needs_you_without_the_body(item, owner, pilot):
-    IssueAssignee.objects.create(issue=item, assignee=owner, project=item.project, workspace=item.workspace)
-    IssueSubscriber.objects.create(issue=item, subscriber=owner, project=item.project, workspace=item.workspace)
-    subscribe(owner)
+def comment_on(item, actor, comment_html):
     comment = IssueComment.objects.create(
-        issue=item, project=item.project, workspace=item.workspace, actor=pilot, comment_html="<p>secret plan</p>"
+        issue=item, project=item.project, workspace=item.workspace, actor=actor, comment_html=comment_html
     )
-    sent = run(
-        "comment.activity.created",
-        item,
-        pilot,
-        {"comment_html": "<p>secret plan</p>", "id": str(comment.id)},
-    )
-    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"{pilot.display_name} commented")]
-    assert "secret" not in json.dumps(sent[0][1])
+    return run("comment.activity.created", item, actor, {"comment_html": comment_html, "id": str(comment.id)})
+
+
+@pytest.mark.django_db
+def test_comment_on_assigned_item_carries_its_first_sentence(item, owner, pilot):
+    IssueAssignee.objects.create(issue=item, assignee=owner, project=item.project, workspace=item.workspace)
+    subscribe(owner)
+    sent = comment_on(item, pilot, "<p>Plan is ready. Approve it when you can.</p><p>Second paragraph.</p>")
+    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"PU-1 · {pilot.display_name}: Plan is ready.")]
+    assert sent[0][1]["icon"] == "/push/comment.png"
+    assert sent[0][1]["silent"] is False
+
+
+@pytest.mark.django_db(transaction=True)
+def test_mention_in_a_comment_carries_the_comment(item, owner, pilot):
+    subscribe(owner)
+    sent = comment_on(item, pilot, f"<p>Can you check this? {mention(owner)[3:-4]}</p>")
+    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"PU-1 · {pilot.display_name}: Can you check this?")]
+
+
+@pytest.mark.django_db
+def test_comment_with_no_text_falls_back_to_commented(item, owner, pilot):
+    IssueAssignee.objects.create(issue=item, assignee=owner, project=item.project, workspace=item.workspace)
+    subscribe(owner)
+    sent = comment_on(item, pilot, "<p></p>")
+    assert [d["body"] for _, d in sent] == [f"PU-1 · {pilot.display_name} commented"]
 
 
 # ---------------------------------------------------------------- Finished
@@ -252,7 +268,7 @@ def test_comment_on_assigned_item_is_needs_you_without_the_body(item, owner, pil
 def test_finished_goes_to_the_creator(item, owner, pilot, name):
     subscribe(owner)
     sent = move(item, pilot, name)
-    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"{pilot.display_name} moved it to {name}")]
+    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"PU-1 · {name} by {pilot.display_name}")]
 
 
 @pytest.mark.django_db
@@ -265,7 +281,7 @@ def test_finished_goes_to_every_follower_but_the_actor(workspace, project, item,
     PushSettings.objects.create(user=follower, lead_finished=False)  # a follower is under Finished, not the lead switch
     sent = move(item, pilot, "Done")
     assert sorted(u for u, _ in sent) == sorted([owner.id, follower.id])
-    assert {d["body"] for _, d in sent} == {f"{pilot.display_name} moved it to Done"}
+    assert {d["body"] for _, d in sent} == {f"PU-1 · Done by {pilot.display_name}"}
 
 
 @pytest.mark.django_db
@@ -320,6 +336,123 @@ def test_creator_who_leads_is_under_the_finished_switch(project, item, owner, pi
     assert [u for u, _ in move(item, pilot, "Done")] == [owner.id]
 
 
+# ---------------------------------------------------------------- what a push shows
+
+
+def step(item, title, actor, status="pending", order=1):
+    return WorkItemStep.objects.create(
+        issue=item,
+        project=item.project,
+        workspace=item.workspace,
+        title=title,
+        actor=actor,
+        status=status,
+        sort_order=order,
+    )
+
+
+@pytest.mark.django_db
+def test_needs_you_names_the_receivers_current_step(item, owner, pilot):
+    step(item, "Plan", pilot, status="done", order=1)
+    step(item, "Approve plan", owner, order=2)
+    subscribe(owner)
+    ((_, data),) = assign(item, pilot, owner)
+    assert data["body"] == "PU-1 · Needs you: Approve plan"
+    assert (data["icon"], data["badge"], data["silent"]) == ("/push/needs-you.png", "/push/badge.png", False)
+
+
+@pytest.mark.django_db
+def test_needs_you_without_a_step_of_yours_says_who_assigned(item, owner, pilot):
+    step(item, "Build", pilot)
+    step(item, "Approve plan", owner, order=2)
+    subscribe(owner)
+    assert [d["body"] for _, d in assign(item, pilot, owner)] == [
+        f"PU-1 · Needs you: {pilot.display_name} assigned you"
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("name", ["Done", "Cancelled"])
+def test_finished_carries_the_closing_comments_first_line_and_is_silent(item, owner, pilot, name):
+    IssueComment.objects.create(
+        issue=item,
+        project=item.project,
+        workspace=item.workspace,
+        actor=pilot,
+        comment_html="<p>Shipped in v1.4.3 and checked live.</p><ul><li>details</li></ul>",
+    )
+    subscribe(owner)
+    ((_, data),) = move(item, pilot, name)
+    assert data["body"] == f"PU-1 · {name}: Shipped in v1.4.3 and checked live."
+    assert (data["icon"], data["silent"]) == ("/push/done.png", True)
+
+
+@pytest.mark.django_db
+def test_finished_ignores_an_old_or_someone_elses_comment(item, owner, pilot):
+    old = IssueComment.objects.create(
+        issue=item, project=item.project, workspace=item.workspace, actor=pilot, comment_html="<p>Old news.</p>"
+    )
+    IssueComment.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(hours=1))
+    IssueComment.objects.create(
+        issue=item, project=item.project, workspace=item.workspace, actor=owner, comment_html="<p>Mine.</p>"
+    )
+    subscribe(owner)
+    assert [d["body"] for _, d in move(item, pilot, "Done")] == [f"PU-1 · Done by {pilot.display_name}"]
+
+
+@pytest.mark.django_db
+def test_agent_suffix_is_dropped_from_the_actor(item, owner, pilot):
+    User.objects.filter(pk=pilot.pk).update(display_name="Pilot (agent)")
+    pilot.refresh_from_db()
+    subscribe(owner)
+    assert [d["body"] for _, d in assign(item, pilot, owner)] == ["PU-1 · Needs you: Pilot assigned you"]
+
+
+@pytest.mark.django_db
+def test_long_name_and_comment_are_cut_at_a_word_with_the_identifier_first(item, owner, pilot):
+    Issue.objects.filter(pk=item.pk).update(name="word " * 50)
+    item.refresh_from_db()
+    IssueAssignee.objects.create(issue=item, assignee=owner, project=item.project, workspace=item.workspace)
+    subscribe(owner)
+    ((_, data),) = comment_on(item, pilot, "<p>" + "longword " * 40 + "end.</p>")
+    assert data["title"].endswith("word…") and len(data["title"]) <= push.LIMIT
+    assert data["body"].startswith(f"PU-1 · {pilot.display_name}: longword")
+    assert data["body"].endswith("longword…") and len(data["body"]) <= push.LIMIT
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_description_is_never_in_a_push(item, owner, pilot):
+    Issue.objects.filter(pk=item.pk).update(description_html="<p>secret description</p>")
+    item.refresh_from_db()
+    subscribe(owner)
+    sent = assign(item, pilot, owner) + move(item, pilot, "Done")
+    sent += run(
+        "issue.activity.updated", item, pilot, {"description_html": mention(owner)}, {"description_html": "<p></p>"}
+    )
+    assert len(sent) == 3
+    assert all("secret" not in json.dumps(data) for _, data in sent)
+
+
+@pytest.mark.parametrize(
+    "text, limit, expected",
+    [
+        ("short", 200, "short"),
+        ("a" * 200, 200, "a" * 200),
+        ("one two three", 10, "one two…"),
+        ("x" * 20, 10, "x" * 9 + "…"),
+        ("  spaced   out  ", 200, "spaced out"),
+    ],
+)
+def test_cut(text, limit, expected):
+    assert push.cut(text, limit) == expected
+
+
+def test_first_sentence_reads_only_the_first_block():
+    assert push.first_sentence("<p>Hi &amp; bye! More.</p><p>Next</p>") == "Hi & bye!"
+    assert push.first_sentence("<p>v1.4.3 shipped</p>") == "v1.4.3 shipped"
+    assert push.first_sentence("<p></p>") == ""
+
+
 # ---------------------------------------------------------------- switches, keys, failures
 
 
@@ -346,7 +479,7 @@ def test_first_kind_switched_on_is_sent(item, owner, pilot):
         {"assignee_ids": [str(owner.id)], "state_id": str(done.id)},
         {"assignee_ids": [], "state_id": str(old)},
     )
-    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"{pilot.display_name} moved it to Done")]
+    assert [(u, d["body"]) for u, d in sent] == [(owner.id, f"PU-1 · Done by {pilot.display_name}")]
 
 
 @pytest.mark.django_db

@@ -1,6 +1,10 @@
 // Push-only service worker (squadron): shows pushes and opens their item; no fetch handler, so pages never go through it.
 self.addEventListener("install", () => self.skipWaiting());
 
+// Only same-site paths are opened or loaded.
+const local = (url) => typeof url === "string" && url.startsWith("/") && !url.startsWith("//");
+const target = (url) => (local(url) ? url : "/");
+
 self.addEventListener("push", (event) => {
   let data = {};
   try {
@@ -8,19 +12,17 @@ self.addEventListener("push", (event) => {
   } catch {
     data = {};
   }
-  event.waitUntil(
-    self.registration.showNotification(data.title || "Plane", {
-      body: data.body || "",
-      tag: data.tag,
-      renotify: Boolean(data.tag),
-      icon: "/icons/icon-192x192.png",
-      data: { url: data.url },
-    })
-  );
+  const options = {
+    body: data.body || "",
+    tag: data.tag,
+    renotify: Boolean(data.tag),
+    icon: local(data.icon) ? data.icon : "/icons/icon-192x192.png",
+    data: { url: data.url },
+  };
+  if (local(data.badge)) options.badge = data.badge;
+  if (typeof data.silent === "boolean") options.silent = data.silent;
+  event.waitUntil(self.registration.showNotification(data.title || "Plane", options));
 });
-
-// Only same-site paths are opened.
-const target = (url) => (typeof url === "string" && url.startsWith("/") && !url.startsWith("//") ? url : "/");
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
