@@ -475,8 +475,9 @@ class TestChains:
 
 
 @pytest.mark.django_db
-def test_a_task_row_at_the_cap_runs_no_effects(item, project, agent, people):
-    """Rows carrying hop 5 from the header: a wait they finish runs no effects."""
+@pytest.mark.parametrize("hop, runs", [(4, True), (5, False), (6, False)])
+def test_a_task_row_at_the_cap_runs_no_effects(item, project, agent, people, hop, runs):
+    """Rows carrying a hop from the header: a wait they finish runs effects only below the cap of 5."""
     people(max_hops=5)
     WorkItemStep.objects.create(
         issue=item,
@@ -498,8 +499,70 @@ def test_a_task_row_at_the_cap_runs_no_effects(item, project, agent, people):
         verb="updated",
         epoch=int(timezone.now().timestamp()),
     )
-    header = {"channel": "api", "token": None, "session": "", "agent": "effect:x", "hop": 5}
+    header = {"channel": "api", "token": None, "session": "", "agent": "effect:x", "hop": hop}
     with mock.patch("plane.ext.provenance.task_provenance", return_value=header):
         record_provenance([row])
     assert path(item)[0].status == "done"
-    assert str(agent.id) not in assignees(item)
+    assert (str(agent.id) in assignees(item)) is runs
+
+
+@pytest.mark.django_db
+def test_the_effect_header_survives_a_real_publish(item):
+    """apply_async with a header: the publish handler keeps it and the broker message carries it."""
+    from plane.ext.provenance import HEADER
+
+    header = {"channel": "app", "token": None, "session": "", "agent": "effect:button:Go", "hop": 2}
+    seen = []
+    before_task_publish.connect(lambda headers=None, **k: seen.append(dict(headers or {})), weak=False)
+    with mock.patch("kombu.messaging.Producer.publish") as publish:
+        kwargs = {
+            "type": "issue.activity.updated",
+            "requested_data": "{}",
+            "current_instance": "{}",
+            "issue_id": str(item.id),
+            "actor_id": str(item.created_by_id),
+            "project_id": str(item.project_id),
+            "epoch": 0,
+        }
+        issue_activity.apply_async(kwargs=kwargs, headers={HEADER: header})
+    assert seen[-1][HEADER] == header
+    assert publish.call_args.kwargs["headers"][HEADER] == header
+
+
+@pytest.mark.django_db
+def test_assign_next_skips_someone_outside_the_project(
+    client, item, project, create_user, django_capture_on_commit_callbacks
+):
+    outsider = User.objects.create(email="out@example.com", display_name="out", username="out")
+    WorkspaceMember.objects.create(workspace=project.workspace, member=outsider, role=15)
+    set_path(
+        client, item, [{"title": "Build", "detail": "on done: assign=next"}, {"title": "x", "actor": str(outsider.id)}]
+    )
+    step = path(item)[0]
+    with django_capture_on_commit_callbacks(execute=True):
+        client.patch(steps_url(item, f"{step.id}/"), {"status": "done"}, format="json")
+    assert assignees(item) == [str(create_user.id)]
+
+
+@pytest.mark.django_db
+def test_session_routes_read_and_press(
+    clients, tasks, item, create_user, agent, people, django_capture_on_commit_callbacks
+):
+    base = f"/api/workspaces/{item.workspace.slug}/projects/{item.project_id}/issues/{item.id}/steps/"
+    session = clients.session
+    response = session.post(
+        base, {"title": "Plan", "actor": str(agent.id), "detail": "on done: state=In Progress"}, format="json"
+    )
+    assert response.status_code == 201, response.data
+    session.patch(f"{base}{response.data['id']}/", {"status": "done"}, format="json")
+    response = session.post(base, {"title": "Approve", "actor": str(create_user.id)}, format="json")
+    assert [a["label"] for a in response.data["actions"]] == ["Approve", "Request changes"]
+    session.post(base, {"title": "Build", "actor": str(agent.id)}, format="json")
+    assert [a["label"] for a in session.get(base).data[1]["actions"]] == ["Approve", "Request changes"]
+    with django_capture_on_commit_callbacks(execute=True):
+        pressed = session.patch(f"{base}{response.data['id']}/", {"action": "Approve"}, format="json")
+    assert (pressed.status_code, pressed.data["status"]) == (200, "done")
+    assert assignees(item) == [str(agent.id)]
+    row = rows(item, "assignees").filter(new_value="pilot-bot").get()
+    prov = ActivityProvenance.objects.get(activity=row)
+    assert (prov.channel, prov.client_agent) == ("app", "effect:button:Approve")

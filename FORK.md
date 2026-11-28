@@ -180,7 +180,8 @@ non-member gets 400; a detail resent unchanged is never refused.
   (`button:<label>`, the request's agent, the channel, or `wait:<type>`).
 - An item in a `completed` or `cancelled` state, or a state named in `hold`, is never changed; the
   step still finishes. A failing effect is logged and skipped: the finish and the other effects stay.
-  A state or member gone since the write is skipped.
+  A state or member gone since the write is skipped, and so is `next`/`previous` naming someone
+  outside the project.
 - Effects may finish waits whose effects run too, up to `max_hops` (5) deep: the provenance header
   carries `hop`, and a finish at the cap runs no effects.
 - Defaults: `effects/defaults.json` (`people`, `hold`, `max_hops`, and the `person` lines), its

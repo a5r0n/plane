@@ -72,7 +72,8 @@ class Assign:
             return find_member(ctx.issue.project_id, value)
         ids = [step.id for step in ctx.path]
         index = ids.index(ctx.step.id) + self.RELATIVE[value] if ctx.step.id in ids else -1
-        return ctx.path[index].actor_id if 0 <= index < len(ctx.path) else None
+        actor_id = ctx.path[index].actor_id if 0 <= index < len(ctx.path) else None
+        return find_member(ctx.issue.project_id, str(actor_id)) if actor_id else None  # project members only
 
     def apply(self, ctx, value):
         from plane.db.models import IssueAssignee
