@@ -244,6 +244,14 @@ class TestRows:
         result = ids(feed(reader="new")[1])
         assert str(vote.id) not in result and str(comment.id) in result
 
+    def test_github_checks_rows_left_out(self, feed, issue):
+        checks = add_row(issue, field="github")
+        IssueActivity.objects.filter(pk=checks.pk).update(verb="checks")
+        verdict = add_row(issue, field="github")
+        IssueActivity.objects.filter(pk=verdict.pk).update(verb="ci")
+        result = ids(feed(reader="new")[1])
+        assert str(checks.id) not in result and str(verdict.id) in result
+
     def test_only_active_member_projects(self, feed, workspace, create_user, issue):
         stranger_project = make_project(workspace, create_user, "Stranger", "ST")
         ProjectMember.objects.filter(project=stranger_project, member=create_user).update(is_active=False)

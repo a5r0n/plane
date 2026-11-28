@@ -21,7 +21,7 @@ from rest_framework.response import Response
 
 from plane.api.views.base import BaseAPIView
 from plane.db.models import IssueActivity
-from plane.ext.activity import HIDDEN_FIELDS, ActivitySerializer
+from plane.ext.activity import HIDDEN_FIELDS, HIDDEN_GITHUB_VERBS, ActivitySerializer
 
 WINDOW = timedelta(minutes=10)
 READER_TTL = 600  # seconds; refreshed on every call
@@ -96,6 +96,7 @@ class WorkspaceActivityFeedEndpoint(BaseAPIView):
         params = request.query_params
         rows = IssueActivity.objects.filter(
             ~Q(field__in=HIDDEN_FIELDS),
+            ~Q(field="github", verb__in=HIDDEN_GITHUB_VERBS),
             workspace__slug=slug,
             project__project_projectmember__member=request.user,
             project__project_projectmember__is_active=True,
