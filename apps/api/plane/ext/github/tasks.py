@@ -94,6 +94,8 @@ def handle(repo, project_id, entry):
         cache.wait(repo, f"pr:{url.rsplit('/', 1)[1]}", entry, _schedule_retry)
         return
     value = {"pr": url, "head_sha": fact["sha"], **value}
+    if "draft" in value:
+        value["received"] = entry.get("received")  # orders draft state by when the event came
     if not _write_once(project_id, issue_id, delivery, fact, value):
         return
     if fact["verb"] == "checks":
@@ -167,25 +169,35 @@ def _judge(project_id, issue_id, url, sha):
     """Write the verdict if it's due; return seconds to wait when the checks haven't settled yet."""
     with transaction.atomic():
         _lock(f"ci:{url}:{sha}")
-        checks, draft, last = [], None, None
+        checks, draft, last, moved = [], None, None, False
         for row, value in _rows(issue_id, url):
+            # draft state follows when the event reached us, not when its row was written
             if "draft" in value:
-                draft = value["draft"]
+                at = value.get("received") or row.created_at.timestamp()
+                if draft is None or at >= draft[0]:
+                    draft = (at, value["draft"], row.created_at)
+            if row.verb == "pushed" and value.get("before") == sha:
+                moved = True
             if row.verb == "checks" and value.get("head_sha") == sha:
                 checks.append((row.created_at, value))
             elif row.verb == "ci" and value.get("head_sha") == sha:
                 last = (value.get("verdict"), value.get("failed") or [])
-        result = ci.verdict(checks)
-        if result is None or result[0] == "pending":
+        result = ci.tally(checks)
+        if result is None or result[0] == ci.PENDING:
             return
-        done = max(at for at, data in checks if _completed(data))
-        wait = ci.SETTLE - (timezone.now() - done).total_seconds()
+        done = [at for at, data in checks if _completed(data)]
+        if draft and not draft[1]:
+            done.append(draft[2])  # a ready PR's new runs need time to be requested
+        wait = ci.SETTLE - (timezone.now() - max(done)).total_seconds()
         if wait > 0:
             return int(wait) + 1
         # a draft holds every verdict; a PR never seen as ready holds only "didn't run"
-        if draft or (draft is None and result[0] == ci.DIDNT_RUN):
+        if (draft and draft[1]) or (draft is None and result[0] == ci.DIDNT_RUN):
+            return
+        # runs cancelled because the PR moved on say nothing about this head
+        if moved and result[2] and result[2] <= {"cancelled"}:
             return
         if last == (result[0], result[1]):
             return
         value = {"pr": url, "head_sha": sha, "verdict": result[0], "failed": result[1]}
-        _write(project_id, issue_id, "ci", value, ci.line(*result), "")
+        _write(project_id, issue_id, "ci", value, ci.line(result[0], result[1]), "")

@@ -36,12 +36,14 @@ def _delivers(comment, url):
 
 
 def item_for(project_id, url):
-    """The id of the item whose Links hold the PR url, else whose `deliver —` comment names it; newest wins."""
+    """The id of the item whose Links hold the PR url (newest link wins), else whose newest `deliver —` names it."""
     found = []
     links = IssueLink.objects.filter(project_id=project_id, url__icontains=url, issue__deleted_at__isnull=True)
     for link in links.only("issue_id", "url", "created_at"):
         if _names(link.url, url):
             found.append((link.created_at, link.issue_id))
+    if found:
+        return str(max(found)[1])
     comments = IssueComment.objects.filter(
         project_id=project_id, comment_html__icontains=url, issue__deleted_at__isnull=True
     )

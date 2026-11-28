@@ -85,7 +85,7 @@ def _push(payload, repository):
 
 def _run(action, payload):
     run = payload.get("workflow_run") or {}
-    if action not in ("requested", "completed"):
+    if action not in ("requested", "in_progress", "completed"):
         return []
     sha = run.get("head_sha")
     data = {
@@ -93,11 +93,13 @@ def _run(action, payload):
         "id": run.get("id"),
         "attempt": run.get("run_attempt") or 1,
         "name": run.get("name") or "",
+        "workflow_id": run.get("workflow_id"),
+        "event": run.get("event"),
         "status": "completed" if action == "completed" else "pending",
         "conclusion": run.get("conclusion") if action == "completed" else None,
     }
     numbers = [p.get("number") for p in run.get("pull_requests") or [] if p.get("number")]
-    line = f"workflow {data['name']} {data['conclusion'] or 'requested'}"
+    line = f"workflow {data['name']} {data['conclusion'] or action}"
     return [_fact("checks", line, number, sha, **data) for number in numbers] or [
         _fact("checks", line, None, sha, **data)
     ]

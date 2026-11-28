@@ -51,6 +51,8 @@ def run_event(action, conclusion=None, run_id=1, attempt=1, prs=(PR,), name="CI"
         "id": run_id,
         "run_attempt": attempt,
         "name": name,
+        "workflow_id": sum(map(ord, name)),  # one workflow per name
+        "event": "pull_request",
         "head_sha": sha,
         "head_branch": branch,
         "conclusion": conclusion,
@@ -134,8 +136,8 @@ def rows(issue=None, **filters):
 
 
 def settle(issue):
-    """Age the checks rows past the CI settle window, then run the evaluation."""
-    IssueActivity.objects.filter(issue=issue, verb="checks").update(created_at=timezone.now() - timedelta(minutes=1))
+    """Age the item's rows past the CI settle window, then run the evaluation."""
+    IssueActivity.objects.filter(issue=issue, field="github").update(created_at=timezone.now() - timedelta(minutes=1))
     tasks.github_ci(str(issue.project_id), str(issue.id), URL, SHA)
 
 
@@ -181,6 +183,18 @@ class TestEndpoint:
         response = self.post(body, signature=sign(body), delivery="d-9")
         assert response.status_code == 202
         assert queued == [("d-9", "pull_request", json.loads(body))]
+
+    def test_a_body_over_file_size_limit_is_still_taken(self, env, queued, settings):
+        settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 1024
+        body = json.dumps(pr_event("closed", merged=True, body="x" * 4096)).encode()
+        assert self.post(body, signature=sign(body)).status_code == 202
+        assert len(queued) == 1
+
+    def test_a_body_over_25mb_is_413(self, env, queued, monkeypatch):
+        monkeypatch.setattr(views, "MAX_BODY", 1024)
+        body = json.dumps(pr_event("closed", merged=True, body="x" * 4096)).encode()
+        assert self.post(body, signature=sign(body)).status_code == 413
+        assert queued == []
 
     def test_get_is_refused(self, env):
         assert Client().get(URL_PATH).status_code == 405
@@ -248,6 +262,21 @@ def test_other_comments_and_other_prs_do_not_link(env, issue, scheduled, create_
     IssueLink.objects.create(issue=issue, project=issue.project, workspace=issue.workspace, url=URL + "0")
     deliver("pull_request", pr_event("reopened"))
     assert rows() == []
+
+
+@pytest.mark.django_db
+def test_a_link_wins_over_a_newer_deliver_on_another_item(env, linked, scheduled, create_user, project):
+    other = make_issue(project, "Other item")
+    IssueComment.objects.create(
+        issue=other,
+        project=other.project,
+        workspace=other.workspace,
+        actor=create_user,
+        comment_html=f"<p>deliver — {URL}</p>",
+    )
+    deliver("pull_request", pr_event("reopened"))
+    assert [r.verb for r in rows(linked)] == ["reopened"]
+    assert rows(other) == []
 
 
 @pytest.mark.django_db
@@ -358,8 +387,9 @@ def test_unlinked_pr_writes_nothing_and_waits_in_redis(env, issue, scheduled):
 # CI
 
 
-def ci_run(*jobs, conclusion="success", run_id=1, attempt=1, name="CI"):
-    deliver("workflow_run", run_event("requested", run_id=run_id, attempt=attempt, name=name))
+def ci_run(*jobs, conclusion="success", run_id=1, attempt=1, name="CI", requested=True):
+    if requested:
+        deliver("workflow_run", run_event("requested", run_id=run_id, attempt=attempt, name=name))
     for job, result in jobs:
         deliver("workflow_job", job_event(job, result, run_id=run_id, attempt=attempt))
     deliver("workflow_run", run_event("completed", conclusion, run_id=run_id, attempt=attempt, name=name))
@@ -441,11 +471,80 @@ def test_a_late_run_that_changes_the_verdict_writes_a_new_row(env, linked, sched
 
 @pytest.mark.django_db
 def test_a_rerun_that_passes_replaces_the_failed_attempt(env, linked, scheduled):
-    ci_run(("test", "failure"), conclusion="failure")
+    ci_run(("lint", "success"), ("test", "failure"), conclusion="failure")
     settle(linked)
-    ci_run(("test", "success"), attempt=2)
+    # GitHub sends no `requested` for a re-run; its first finished job must not pass the run
+    deliver("workflow_job", job_event("lint", "success", attempt=2))
+    settle(linked)
+    assert verdicts(linked) == [FAILED_VERDICT]
+    deliver("workflow_job", job_event("test", "success", attempt=2))
+    deliver("workflow_run", run_event("completed", "success", attempt=2))
     settle(linked)
     assert verdicts(linked) == [FAILED_VERDICT, PASSED]
+
+
+@pytest.mark.django_db
+def test_a_rerun_seen_in_progress_holds_the_verdict(env, linked, scheduled):
+    ci_run(("test", "failure"), conclusion="failure")
+    deliver("workflow_run", run_event("in_progress", attempt=2))
+    settle(linked)
+    assert verdicts(linked) == []
+
+
+@pytest.mark.django_db
+def test_a_newer_run_of_the_same_workflow_replaces_the_failed_one(env, linked, scheduled):
+    ci_run(("test", "failure"), conclusion="failure")
+    settle(linked)
+    ci_run(("test", "success"), run_id=2)
+    settle(linked)
+    assert verdicts(linked) == [FAILED_VERDICT, PASSED]
+
+
+@pytest.mark.django_db
+def test_a_cancelled_run_beside_its_green_replacement_passes(env, linked, scheduled):
+    ci_run(("test", "cancelled"), conclusion="cancelled")
+    ci_run(("test", "success"), run_id=2)
+    settle(linked)
+    assert verdicts(linked) == [PASSED]
+
+
+@pytest.mark.django_db
+def test_runs_cancelled_by_a_newer_push_write_no_verdict(env, linked, scheduled):
+    ci_run(("test", "cancelled"), conclusion="cancelled")
+    deliver("pull_request", pr_event("synchronize", before=SHA, head={"sha": "c" * 40}))
+    settle(linked)
+    assert verdicts(linked) == []
+
+
+@pytest.mark.django_db
+def test_cancelled_runs_on_the_current_head_still_fail(env, linked, scheduled):
+    ci_run(("test", "cancelled"), conclusion="cancelled")
+    settle(linked)
+    assert verdicts(linked) == [FAILED_VERDICT]
+
+
+@pytest.mark.django_db
+def test_ci_waits_30s_after_the_pr_is_marked_ready(env, linked, scheduled):
+    ci_run(("build", "skipped"), conclusion="skipped")
+    settle(linked)
+    deliver("pull_request", pr_event("ready_for_review"))
+    scheduled["ci"].clear()
+    tasks.github_ci(str(linked.project_id), str(linked.id), URL, SHA)
+    assert verdicts(linked) == []
+    [call] = scheduled["ci"]
+    assert 1 <= call[-1] <= 31
+
+
+@pytest.mark.django_db
+def test_draft_state_follows_when_the_event_came_not_when_it_was_written(env, issue, scheduled):
+    deliver("pull_request", pr_event("converted_to_draft", draft=True))  # parks: no link yet
+    IssueLink.objects.create(issue=issue, project=issue.project, workspace=issue.workspace, url=URL)
+    deliver("pull_request", pr_event("ready_for_review"))
+    ci_run(("build", "success"))
+    tasks.github_retry(REPO.lower(), f"pr:{PR}")  # writes the older draft event last
+    assert [json.loads(r.new_value)["draft"] for r in rows(issue, verb="draft")] == [False, True]
+    settle(issue)
+    assert verdicts(issue) == [PASSED]
 
 
 @pytest.mark.django_db

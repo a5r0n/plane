@@ -256,10 +256,11 @@ Env (see `apps/api/.env.example`):
 - `GITHUB_WEBHOOK_CLIENT_AGENT`: the rows' provenance agent (default `github`); channel is `api`.
 
 The endpoint checks `X-Hub-Signature-256` (401 when bad or missing), answers a ping with 200 and
-queues anything else for celery with 202.
+queues anything else for celery with 202. Its body cap is 25 MB (GitHub's own limit), not
+`FILE_SIZE_LIMIT`; larger bodies get 413.
 
-- **PR → item:** the item in the repo's project whose Links hold the exact PR url, else whose
-  `deliver —` comment names it; the newest wins.
+- **PR → item:** the item in the repo's project whose Links hold the exact PR url (the newest
+  link wins); only when no Link holds it, the item whose newest `deliver —` comment names it.
 - **Rows:** written directly, so no notifications. `old_value` is the delivery id: a redelivery
   is skipped under an advisory lock. `new_value` is JSON with `pr`, `head_sha`, `login`, `repo`
   and the verb's own keys; `comment` is a short line.
@@ -267,13 +268,16 @@ queues anything else for celery with 202.
   `pushed`, ready_for_review and converted_to_draft → `draft` (`draft` false or true); a
   submitted review → `review`; a new PR comment or review comment → `comment`; a push to the
   default branch → `base-moved`, with no item. Anything else writes nothing.
-- **CI:** workflow_run (requested, completed), workflow_job (completed) and status write hidden
+- **CI:** workflow_run (requested, in_progress, completed), workflow_job (completed) and status write hidden
   `checks` rows; a head sha finds its PR through the run's `pull_requests`, the heads seen in
   pull_request events (kept in Redis for a day) or earlier rows. Once nothing is pending and 30 s
-  have passed since the last completion, one `ci` row says `passed`, `failed` (with the red job
-  and context names) or `didn't run`, and a new one only when that changes. A draft holds every
-  verdict; a PR with no row showing it ready holds only `didn't run`. CI on the default branch
-  is ignored.
+  have passed since the last completion (or since the PR was marked ready), one `ci` row says
+  `passed`, `failed` (with the red job and context names) or `didn't run`, and a new one only
+  when that changes. Only the newest run of each workflow and trigger counts, and only its latest
+  attempt; a re-run seen through its jobs keeps the verdict pending until the run completes. A
+  draft holds every verdict, by the latest draft event received; a PR with no row showing it
+  ready holds only `didn't run`. A head the PR moved past whose only reds are cancellations gets
+  no verdict. CI on the default branch is ignored.
 - **Before the link:** an event whose PR has no item yet waits in Redis, retried every minute.
   It's written once the PR is linked, or dropped an hour after it arrived.
 

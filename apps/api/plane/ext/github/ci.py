@@ -8,21 +8,25 @@ from plane.ext.github.events import FAILED
 
 SETTLE = 30  # seconds after the last completion before a verdict is written
 PASSED, FAILED_VERDICT, DIDNT_RUN = "passed", "failed", "didn't run"
+PENDING = "pending"
 
 
-def verdict(checks):
-    """checks: [(created_at, data)] oldest first. Returns None (no CI), ("pending", None) or (verdict, failed names)."""
+def _attempt(data):
+    return data.get("attempt") or 1
+
+
+def _collect(checks):
     runs, jobs, statuses = {}, {}, {}
     for _, data in checks:
         kind = data.get("kind")
         if kind == "run":
-            run_id, attempt = data.get("id"), data.get("attempt") or 1
+            run_id, attempt = data.get("id"), _attempt(data)
             current = runs.get(run_id)
             # a newer attempt replaces the run; within one attempt, completed wins whatever the order
             if (
                 current is None
-                or attempt > current["attempt"]
-                or (attempt == current["attempt"] and data.get("status") == "completed")
+                or attempt > _attempt(current)
+                or (attempt == _attempt(current) and data.get("status") == "completed")
             ):
                 runs[run_id] = data
         elif kind == "job":
@@ -31,35 +35,56 @@ def verdict(checks):
             context = data.get("context")
             if context not in statuses or (data.get("at") or "") >= (statuses[context].get("at") or ""):
                 statuses[context] = data
-    # a run seen only through its jobs counts by the jobs of its latest attempt
-    latest = {}
-    for job in jobs.values():
-        latest[job.get("run_id")] = max(latest.get(job.get("run_id"), 0), job.get("attempt") or 1)
+    return runs, jobs, statuses
+
+
+def _newest_runs(runs):
+    """Only the newest run of each workflow and trigger counts; returns the kept runs and the dropped run ids."""
+    newest = {}
     for run_id, run in runs.items():
-        latest[run_id] = max(latest.get(run_id, 0), run.get("attempt") or 1)
+        key = (run.get("workflow_id") or run.get("name"), run.get("event"))
+        if key not in newest or (run_id or 0) > (newest[key] or 0):
+            newest[key] = run_id
+    kept = set(newest.values())
+    return {i: r for i, r in runs.items() if i in kept}, {i for i in runs if i not in kept}
+
+
+def tally(checks):
+    """checks: [(created_at, data)] oldest first.
+
+    Returns None (no CI), (PENDING, None, None) or (verdict, failed names, the red conclusions).
+    """
+    runs, jobs, statuses = _collect(checks)
     if not runs and not jobs and not statuses:
         return None
-    if any(run.get("status") != "completed" for run in runs.values()):
-        return ("pending", None)
-    if any(status.get("state") == "pending" for status in statuses.values()):
-        return ("pending", None)
-
-    failed, green = [], False
+    runs, dropped = _newest_runs(runs)
+    jobs = {i: j for i, j in jobs.items() if j.get("run_id") not in dropped}
+    # a run's latest attempt, which jobs may show before the run's own events do
+    latest = {}
     for job in jobs.values():
-        if (job.get("attempt") or 1) != latest[job.get("run_id")]:
+        latest[job.get("run_id")] = max(latest.get(job.get("run_id"), 0), _attempt(job))
+    for run_id, run in runs.items():
+        latest[run_id] = max(latest.get(run_id, 0), _attempt(run))
+    # GitHub sends no `requested` for a re-run, so a newer attempt seen through its jobs is still running
+    if any(run.get("status") != "completed" or _attempt(run) < latest[run_id] for run_id, run in runs.items()):
+        return (PENDING, None, None)
+    if any(status.get("state") == "pending" for status in statuses.values()):
+        return (PENDING, None, None)
+
+    failed, reds, green = [], set(), False
+    for job in jobs.values():
+        if _attempt(job) != latest[job.get("run_id")]:
             continue
         if job.get("conclusion") in FAILED:
             failed.append(job.get("name"))
+            reds.add(job.get("conclusion"))
         elif job.get("conclusion") == "success":
             green = True
     for run_id, run in runs.items():
-        if (run.get("attempt") or 1) != latest[run_id]:
-            continue
         if run.get("conclusion") in FAILED:
+            reds.add(run.get("conclusion"))
             named = any(
-                j.get("run_id") == run_id
-                and j.get("conclusion") in FAILED
-                and (j.get("attempt") or 1) == latest[run_id]
+                j.get("run_id") == run_id and j.get("conclusion") in FAILED and _attempt(j) == latest[run_id]
                 for j in jobs.values()
             )
             if not named:
@@ -69,11 +94,12 @@ def verdict(checks):
     for context, status in statuses.items():
         if status.get("state") in FAILED:
             failed.append(context)
+            reds.add(status.get("state"))
         elif status.get("state") == "success":
             green = True
     if failed:
-        return (FAILED_VERDICT, sorted(set(failed)))
-    return (PASSED, []) if green else (DIDNT_RUN, [])
+        return (FAILED_VERDICT, sorted(set(failed)), reds)
+    return (PASSED, [], reds) if green else (DIDNT_RUN, [], reds)
 
 
 def line(result, failed):
