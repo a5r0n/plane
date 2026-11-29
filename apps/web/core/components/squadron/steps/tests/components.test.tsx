@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StepChip } from "../step-chip";
@@ -21,7 +21,11 @@ const handlers = (): TStepHandlers => ({
   update: vi.fn().mockResolvedValue(undefined),
   remove: vi.fn().mockResolvedValue(undefined),
   reorder: vi.fn().mockResolvedValue(undefined),
+  press: vi.fn().mockResolvedValue(undefined),
 });
+
+const APPROVE = { label: "Approve", outcome: "done" as const, note: false };
+const CHANGES = { label: "Request changes", outcome: "failed" as const, note: true };
 
 const summary = (over = {}) => ({
   done: 1,
@@ -78,7 +82,9 @@ describe("StepChip", () => {
 describe("YourTurnBar", () => {
   it("finishes through the sheet, and a failed step offers Retry", async () => {
     const onFinish = vi.fn();
-    const { rerender } = render(<YourTurnBar step={step({ title: "deploy" })} onFinish={onFinish} onRetry={vi.fn()} />);
+    const { rerender } = render(
+      <YourTurnBar step={step({ title: "deploy" })} onFinish={onFinish} onRetry={vi.fn()} onAction={vi.fn()} />
+    );
     expect(screen.getByText("Your turn: deploy")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Failed" }));
     expect((screen.getByRole("button", { name: "Mark failed" }) as HTMLButtonElement).disabled).toBe(true);
@@ -87,10 +93,41 @@ describe("YourTurnBar", () => {
     expect(onFinish).toHaveBeenCalledWith("failed", "500s");
 
     const onRetry = vi.fn();
-    rerender(<YourTurnBar step={step({ title: "deploy", status: "failed" })} onFinish={onFinish} onRetry={onRetry} />);
+    rerender(
+      <YourTurnBar
+        step={step({ title: "deploy", status: "failed" })}
+        onFinish={onFinish}
+        onRetry={onRetry}
+        onAction={vi.fn()}
+      />
+    );
     expect(screen.getByText("Failed: deploy")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(onRetry).toHaveBeenCalled();
+  });
+
+  it("shows the step's buttons in place of Done / Failed, and a note button asks in the sheet", async () => {
+    const onAction = vi.fn();
+    render(
+      <YourTurnBar
+        step={step({ title: "review", actions: [APPROVE, CHANGES] })}
+        onFinish={vi.fn()}
+        onRetry={vi.fn()}
+        onAction={onAction}
+      />
+    );
+    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Failed" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Skip" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(onAction).toHaveBeenLastCalledWith(APPROVE);
+    await userEvent.click(screen.getByRole("button", { name: "Request changes" }));
+    const sheet = within(screen.getByRole("dialog"));
+    const submit = sheet.getByRole("button", { name: "Request changes" }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    await userEvent.type(sheet.getByLabelText("Note"), "rename it");
+    await userEvent.click(submit);
+    expect(onAction).toHaveBeenLastCalledWith(CHANGES, "rename it");
   });
 });
 
@@ -122,6 +159,43 @@ describe("Track", () => {
     render(<Track steps={steps} actorOf={actorOf} handlers={handlers()} narrow />);
     expect(screen.getByText("Failed: boom")).toBeTruthy();
     expect(screen.getByText(/held by failed step/)).toBeTruthy();
+  });
+
+  it("keeps Finish / Failed / Skip when the step has no buttons", () => {
+    render(<Track steps={[step()]} actorOf={actorOf} handlers={handlers()} narrow />);
+    for (const name of ["Finish", "Failed", "Skip"]) expect(screen.getByRole("button", { name })).toBeTruthy();
+  });
+
+  it("renders a button per action; a plain one presses at once", async () => {
+    const current = step({ actions: [APPROVE, CHANGES] });
+    const h = handlers();
+    render(<Track steps={[current]} actorOf={actorOf} handlers={h} narrow />);
+    expect(screen.queryByRole("button", { name: "Finish" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Failed" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Skip" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(h.press).toHaveBeenCalledWith(current.id, APPROVE, undefined);
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it("a note action opens the form and sends the note with it", async () => {
+    const current = step({ actions: [APPROVE, CHANGES] });
+    const h = handlers();
+    render(<Track steps={[current]} actorOf={actorOf} handlers={h} narrow />);
+    await userEvent.click(screen.getByRole("button", { name: "Request changes" }));
+    const submit = screen.getByRole("button", { name: "Request changes" }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    await userEvent.type(screen.getByLabelText("Note"), "needs tests");
+    await userEvent.click(submit);
+    expect(h.press).toHaveBeenCalledWith(current.id, CHANGES, "needs tests");
+  });
+
+  it("a failed step with buttons still offers Retry", () => {
+    render(
+      <Track steps={[step({ status: "failed", actions: [APPROVE] })]} actorOf={actorOf} handlers={handlers()} narrow />
+    );
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
 
   it("Start now clears not_before", async () => {

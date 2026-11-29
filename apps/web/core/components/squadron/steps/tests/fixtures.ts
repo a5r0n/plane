@@ -21,6 +21,7 @@ export const step = (over: Partial<TStep> = {}): TStep => {
     not_before: null,
     created_at: "2026-11-01T00:00:00Z",
     updated_at: "2026-11-01T00:00:00Z",
+    actions: [],
     ...over,
   };
 };

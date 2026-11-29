@@ -5,7 +5,7 @@
  */
 
 import type { ReactNode } from "react";
-import type { TStep, TStepInput } from "../types";
+import type { TStep, TStepAction, TStepInput } from "../types";
 
 export type TActor = { id: string; name: string; avatarUrl?: string; isBot: boolean };
 
@@ -14,6 +14,7 @@ export type TStepHandlers = {
   update(stepId: string, data: TStepInput): Promise<unknown>;
   remove(stepId: string): Promise<unknown>;
   reorder(steps: TStep[]): Promise<unknown>;
+  press(stepId: string, action: TStepAction, note?: string): Promise<unknown>;
 };
 
 export type TActorPicker = (value: string | null, onChange: (actor: string | null) => void) => ReactNode;

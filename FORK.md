@@ -132,8 +132,8 @@ removed step survives only in the activity row.
 
 Every write that changes something adds one `IssueActivity` row (`field` `step`; old and new values
 are the step, or the whole path for set-path and reorder, as JSON), bumps the item's `updated_at`,
-and after commit sends the issue webhook as an `updated` with `field` `step`. State and assignees
-never change. The item read (`work-items/<id>/` and `work-items/<KEY-N>/`) returns `steps` and
+and after commit sends the issue webhook as an `updated` with `field` `step`. A step write changes
+state, assignees or comments only through its outcome effects (below). The item read (`work-items/<id>/` and `work-items/<KEY-N>/`) returns `steps` and
 `current_step` when `fields` asks for them. PQL `stepActor` matches the current step's actor:
 `!=` and `NOT IN` include items with no current step, `IS NULL` is a current step without an actor.
 
@@ -142,8 +142,8 @@ count only before a known type, so other capitalised lines stay prose) in a step
 changes the detail to name an unknown type, a missing or unknown parameter, or a value its `match`
 refuses gets 400; a detail resent unchanged is never refused. Only the current step is ever finished, through the same
 update as a PATCH (one `step` row with provenance `api` / `wait:<type>`, the `updated_at` bump and
-the webhook, sent as the step's last writer when the row has no actor; state and assignees
-untouched). Step writes answer with the step as it stands after any wait they finished. Two triggers: an activity row is written (the hook runs
+the webhook, sent as the step's last writer when the row has no actor; then the step's outcome
+effects). Step writes answer with the step as it stands after any wait they finished. Two triggers: an activity row is written (the hook runs
 in `record_provenance` and the GitHub webhook's row writer, and a failure there is logged, never
 breaking the write), or a wait step becomes current, when the newest matching row decides at once.
 A failed wait moves only on a push (back to pending) or on a verdict that decides it, so a manual
@@ -162,6 +162,40 @@ failure stays.
 - `children` (plug-in): done once the item has at least one `blocked_by` and every blocker is in a
   `completed` or `cancelled` state; judged on blocker state changes, relation changes and a
   blocker's deletion.
+
+**Buttons and outcome effects** (`plane/ext/effects/`): in a step's detail, `actions: Label=outcome[+note], ...`
+names buttons (`done` or `failed`; `failed` always needs a note), and `on done: ...` / `on failed: ...`
+name effects: `state=<state name>`, `assign=next|previous|<member>` (the actor of the next or previous
+step, passing over skipped steps, or a project member or admin by id or display name, never a guest;
+it replaces the assignees) and `comment` (the note the finishing write set, as a comment: the note a
+PATCH or press sends, or for set-path and waits a note the write changed; a note kept from before is
+never posted). Only lowercase `on done`/`on failed` count; another `on <word>:`
+line is prose unless it reads like effects, then 400. A write with a malformed line, an unknown state or a
+non-member gets 400; a detail resent unchanged is never refused. On read, a bad line kept from
+before is ignored on its own; the step's other lines still count.
+
+- Every step read has `actions` (`[{label, outcome, note}]`, `[]` when none), defaults applied.
+  `PATCH steps/<id>/ {"action": <label>, "note": ...}` presses one: it finishes the step as that
+  outcome; an unknown label, a step that isn't `pending`, or a missing note gets 400
+  (`{"action": [...]}` / `{"note": [...]}`).
+- Effects run on every finish from `pending` or `failed` to `done` or `failed` (a button, a PATCH, a
+  set-path, a wait), as the finishing user (a wait: the step's last writer), after the step's row.
+  Each change is a normal activity row and webhook, with provenance agent `effect:<cause>`
+  (`button:<label>`, the request's agent, the channel, or `wait:<type>`).
+- An item in a `completed` or `cancelled` state, or a state named in `hold`, is never changed; the
+  step still finishes. A failing effect is logged and skipped: the finish and the other effects stay.
+  A state or member gone since the write is skipped, and so is `next`/`previous` naming someone
+  outside the project or a guest.
+- Effects may finish waits whose effects run too, up to `max_hops` (5) deep: the provenance header
+  carries `hop`, and a finish at the cap runs no effects.
+- Defaults: `effects/defaults.json` (`people`, `hold`, `max_hops`, and the `person` lines), its
+  top-level keys overridden by the JSON file at `SQUADRON_STEP_EFFECTS`. A step whose actor is in
+  `people` gets the `person` lines under its own (a line of its own wins). `people` is empty by
+  default, so the defaults do nothing until configured. A bad override file is logged and ignored.
+- Web: on the current step, buttons replace Finish / Failed (Skip stays; Retry stays on a failed
+  step); a `note` button opens the note form. After a press, an add, a delete, a reorder, or an
+  edit that ends the step (a finish, failure or skip, or a detail that makes it a decided wait) the
+  item is fetched again, since effects (or a wait they start) may have changed it.
 
 The web app uses the same routes with session auth, under
 `/api/workspaces/<slug>/projects/<id>/issues/<item id>/steps/` (`set-path/`, `reorder/`,
@@ -261,7 +295,8 @@ reaction and draft rows stay hidden). Each row adds `provenance`: `null` when un
   headers (up to 255 characters each), `null` when absent.
 
 How it's recorded (`plane/ext/provenance.py`): a `before_task_publish` handler stamps the
-`squadron_provenance` header on each `issue_activity` message sent during a request. The task's
+`squadron_provenance` header on each `issue_activity` message sent during a request (a header already
+set, as outcome effects set theirs, wins). The task's
 hooks (see Hook log) write one row per activity into `squadron_ext_activity_provenance` (migration
 `0003`): for the rows of its bulk insert and for the "created the issue" row. Step and custom
 property rows are written inline in the request, so they record the request's provenance directly

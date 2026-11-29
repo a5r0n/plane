@@ -147,3 +147,66 @@ describe("wait steps on the v1 API", () => {
     expect([step.status, step.note]).toEqual(["done", "all 1 blocking items closed"]);
   });
 });
+
+type Action = { label: string; outcome: string; note: boolean };
+type Named = { id: string; name: string };
+
+describe("step buttons and outcome effects on the v1 API", () => {
+  const detail = [
+    "actions: Approve=done, Request changes=failed",
+    "on done: state=In Progress assign=next",
+    "on failed: comment state=Todo",
+  ].join("\n");
+
+  const stateNamed = async (name: string) => {
+    const listed = await api.call<{ results?: Named[] } | Named[]>("GET", `projects/${stack.projectId}/states/`);
+    const states = Array.isArray(listed) ? listed : (listed.results ?? []);
+    return states.find((state) => state.name === name)?.id;
+  };
+
+  it("refuses an unknown effect or a state the project lacks", async () => {
+    const itemId = (await api.call<{ id: string }>("POST", items, { name: "Steps E2E bad effect" })).id;
+    const writes = ["on done: label=x", "on done: state=Nowhere"].map((bad) =>
+      expect(api.call("POST", `${items}${itemId}/steps/`, { title: "w", detail: bad })).rejects.toThrow(/400/)
+    );
+    await Promise.all(writes);
+  });
+
+  it("presses Approve: the step finishes, the item moves to In Progress and goes to the next actor", async () => {
+    const itemId = (await api.call<{ id: string }>("POST", items, { name: "Steps E2E approve" })).id;
+    const steps = (tail = "") => `${items}${itemId}/steps/${tail}`;
+    const [review] = await api.call<(Step & { actions: Action[] })[]>("POST", steps("set-path/"), {
+      steps: [
+        { title: "review", detail },
+        { title: "build", actor: stack.userId },
+      ],
+    });
+    expect(review.actions.map((action) => [action.label, action.note])).toEqual([
+      ["Approve", false],
+      ["Request changes", true],
+    ]);
+    await expect(api.call("PATCH", steps(`${review.id}/`), { action: "Request changes" })).rejects.toThrow(/400/);
+    await expect(api.call("PATCH", steps(`${review.id}/`), { action: "Merge" })).rejects.toThrow(/400/);
+
+    const pressed = await api.call<Step>("PATCH", steps(`${review.id}/`), { action: "Approve" });
+    expect(pressed.status).toBe("done");
+    const item = await api.call<{ state: string; assignees: string[] }>("GET", `${items}${itemId}/`);
+    expect(item.state).toBe(await stateNamed("In Progress"));
+    expect(item.assignees).toEqual([stack.userId]);
+  });
+
+  it("leaves a Done item alone while the step still finishes", async () => {
+    const done = await stateNamed("Done");
+    const itemId = (await api.call<{ id: string }>("POST", items, { name: "Steps E2E held", state: done })).id;
+    const [review] = await api.call<Step[]>("POST", `${items}${itemId}/steps/set-path/`, {
+      steps: [
+        { title: "review", detail },
+        { title: "build", actor: stack.userId },
+      ],
+    });
+    const pressed = await api.call<Step>("PATCH", `${items}${itemId}/steps/${review.id}/`, { action: "Approve" });
+    expect(pressed.status).toBe("done");
+    const item = await api.call<{ state: string; assignees: string[] }>("GET", `${items}${itemId}/`);
+    expect([item.state, item.assignees]).toEqual([done, []]);
+  });
+});

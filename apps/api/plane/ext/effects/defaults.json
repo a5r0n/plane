@@ -1,0 +1,10 @@
+{
+  "people": [],
+  "hold": ["On Hold"],
+  "max_hops": 5,
+  "person": {
+    "actions": "Approve=done, Request changes=failed+note",
+    "on done": "state=In Progress assign=next",
+    "on failed": "comment state=In Progress assign=previous"
+  }
+}

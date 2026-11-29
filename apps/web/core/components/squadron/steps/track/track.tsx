@@ -9,7 +9,7 @@ import { Sortable } from "@plane/ui";
 import { currentStep, moveStep, stepTone } from "../helpers";
 import type { TStep } from "../types";
 import { stepActions } from "./actions";
-import type { TStepAction } from "./actions";
+import type { TStepMenuAction } from "./actions";
 import { FinishForm } from "./finish-form";
 import { StepCard } from "./step-card";
 import { StepEditor } from "./step-editor";
@@ -51,7 +51,7 @@ export function Track(props: TTrackProps) {
   const finish = (step: TStep, outcome: TOutcome | "skipped", note?: string) =>
     handlers.update(step.id, note ? { status: STATUS[outcome], note } : { status: STATUS[outcome] });
 
-  const run = (step: TStep, action: TStepAction) => {
+  const run = (step: TStep, action: TStepMenuAction) => {
     const index = steps.indexOf(step);
     if (action === "done" || action === "skip") return finish(step, action === "done" ? "done" : "skipped");
     if (action === "failed") return setFailing(step.id);
@@ -132,6 +132,7 @@ export function Track(props: TTrackProps) {
             menu={menuFor(step)}
             onFinish={(outcome, note) => void finish(step, outcome, note)}
             onRetry={() => void handlers.update(step.id, { status: "pending", note: "" })}
+            onAction={(action, note) => void handlers.press(step.id, action, note)}
             onStartNow={() => void handlers.update(step.id, { not_before: null })}
           />
           {failingForm}

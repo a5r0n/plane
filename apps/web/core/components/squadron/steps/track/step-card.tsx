@@ -8,7 +8,7 @@ import { useState } from "react";
 import { Button } from "@plane/propel/button";
 import { cn } from "@plane/utils";
 import { formatWhen, isWaiting, TONE_CLASSES } from "../helpers";
-import type { TStep, TStepTone } from "../types";
+import type { TStep, TStepAction, TStepTone } from "../types";
 import { StepActor } from "./actor";
 import { FinishForm } from "./finish-form";
 import type { TActor, TOutcome } from "./types";
@@ -21,13 +21,19 @@ type Props = {
   menu?: React.ReactNode;
   onFinish: (status: TOutcome | "skipped", note?: string) => void;
   onRetry: () => void;
+  onAction: (action: TStepAction, note?: string) => void;
   onStartNow: () => void;
 };
 
-/** The current step, open: Finish / Failed / Skip, or Retry / Skip once failed. */
-export function StepCard({ step, actor, tone, disabled, menu, onFinish, onRetry, onStartNow }: Props) {
-  const [finishing, setFinishing] = useState<TOutcome | null>(null);
+type TFinishing = { outcome: TOutcome; action?: TStepAction };
+
+/** The current step, open: its buttons (or Finish / Failed) and Skip, or Retry / Skip once failed. */
+export function StepCard({ step, actor, tone, disabled, menu, onFinish, onRetry, onAction, onStartNow }: Props) {
+  const [finishing, setFinishing] = useState<TFinishing | null>(null);
   const failed = step.status === "failed";
+  const buttons = step.actions ?? [];
+  const press = (action: TStepAction) =>
+    action.note ? setFinishing({ outcome: action.outcome, action }) : onAction(action);
   return (
     <div id={`step-card-${step.id}`} className={cn("flex flex-col gap-2 rounded-md border p-3", TONE_CLASSES[tone])}>
       <div className="flex items-start gap-2">
@@ -54,11 +60,13 @@ export function StepCard({ step, actor, tone, disabled, menu, onFinish, onRetry,
       {!disabled &&
         (finishing ? (
           <FinishForm
-            outcome={finishing}
+            outcome={finishing.outcome}
+            label={finishing.action?.label}
             onCancel={() => setFinishing(null)}
             onSubmit={(note) => {
               setFinishing(null);
-              onFinish(finishing, note);
+              if (finishing.action) onAction(finishing.action, note);
+              else onFinish(finishing.outcome, note);
             }}
           />
         ) : (
@@ -67,12 +75,23 @@ export function StepCard({ step, actor, tone, disabled, menu, onFinish, onRetry,
               <Button size="lg" onClick={onRetry}>
                 Retry
               </Button>
+            ) : buttons.length > 0 ? (
+              buttons.map((action) => (
+                <Button
+                  key={action.label}
+                  size="lg"
+                  variant={action.outcome === "failed" ? "error-outline" : "primary"}
+                  onClick={() => press(action)}
+                >
+                  {action.label}
+                </Button>
+              ))
             ) : (
               <>
-                <Button size="lg" onClick={() => setFinishing("done")}>
+                <Button size="lg" onClick={() => setFinishing({ outcome: "done" })}>
                   Finish
                 </Button>
-                <Button size="lg" variant="error-outline" onClick={() => setFinishing("failed")}>
+                <Button size="lg" variant="error-outline" onClick={() => setFinishing({ outcome: "failed" })}>
                   Failed
                 </Button>
               </>

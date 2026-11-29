@@ -14,8 +14,10 @@ let store: StepsStore | undefined;
 
 /** The steps store; each write also refreshes the item's `step_summary` for list chips. */
 export const useSteps = (): StepsStore => {
-  store ??= new StepsStore(new StepsService(), (issueId, summary) =>
-    rootStore.issue.issues.updateIssue(issueId, { step_summary: summary } as Partial<TIssue>)
+  store ??= new StepsStore(
+    new StepsService(),
+    (issueId, summary) => rootStore.issue.issues.updateIssue(issueId, { step_summary: summary } as Partial<TIssue>),
+    ({ slug, projectId, issueId }) => rootStore.issue.issueDetail.fetchIssue(slug, projectId, issueId)
   );
   return store;
 };

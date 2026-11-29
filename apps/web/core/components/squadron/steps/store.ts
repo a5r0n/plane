@@ -8,9 +8,11 @@ import { action, makeObservable, observable, runInAction } from "mobx";
 // local imports
 import { summarize } from "./helpers";
 import type { TStepsApi } from "./service";
-import type { TStep, TStepInput, TStepSummary } from "./types";
+import type { TStep, TStepAction, TStepInput, TStepSummary } from "./types";
 
 type TRef = { slug: string; projectId: string; issueId: string };
+// Statuses that end a step, so effects may run or the next step (maybe a decided wait) becomes current.
+const ENDED = new Set(["done", "failed", "skipped"]);
 
 /** Each work item's path, with optimistic writes that roll back on failure. */
 export class StepsStore {
@@ -20,7 +22,9 @@ export class StepsStore {
 
   constructor(
     private api: TStepsApi,
-    private onSummary: (issueId: string, summary: TStepSummary | null) => void = () => {}
+    private onSummary: (issueId: string, summary: TStepSummary | null) => void = () => {},
+    // A step write can run effects, or start a wait whose effects run, that change the item itself.
+    private onItemChanged: (ref: TRef) => Promise<unknown> | void = () => {}
   ) {
     makeObservable(this, {
       stepsByIssue: observable,
@@ -29,6 +33,7 @@ export class StepsStore {
       fetch: action,
       add: action,
       update: action,
+      press: action,
       remove: action,
       reorder: action,
     });
@@ -70,23 +75,52 @@ export class StepsStore {
     const steps = [...(this.stepsByIssue[issueId] ?? [])];
     steps.splice(position ?? steps.length, 0, step);
     this.set(issueId, steps);
+    this.itemChanged({ slug, projectId, issueId });
     return step;
   };
 
   update = async ({ slug, projectId, issueId }: TRef, stepId: string, data: TStepInput) => {
     const steps = this.stepsByIssue[issueId] ?? [];
+    const before = steps.find((step) => step.id === stepId)?.status;
     const next = steps.map((step) => (step.id === stepId ? Object.assign({}, step, data) : step));
     const saved = await this.optimistic(issueId, next, () => this.api.update(slug, projectId, issueId, stepId, data));
     this.set(
       issueId,
       (this.stepsByIssue[issueId] ?? []).map((step) => (step.id === stepId ? saved : step))
     );
+    // A status write that ends the step (a decided wait retried ends again), or any edit that newly ends it.
+    if (ENDED.has(saved.status) && (data.status !== undefined || saved.status !== before))
+      this.itemChanged({ slug, projectId, issueId });
     return saved;
   };
+
+  press = async (ref: TRef, stepId: string, button: TStepAction, note?: string) => {
+    const { slug, projectId, issueId } = ref;
+    const steps = this.stepsByIssue[issueId] ?? [];
+    const next = steps.map((step) =>
+      step.id === stepId ? Object.assign({}, step, { status: button.outcome, note: note ?? "" }) : step
+    );
+    const body = note ? { action: button.label, note } : { action: button.label };
+    const saved = await this.optimistic(issueId, next, () => this.api.update(slug, projectId, issueId, stepId, body));
+    this.set(
+      issueId,
+      (this.stepsByIssue[issueId] ?? []).map((step) => (step.id === stepId ? saved : step))
+    );
+    this.itemChanged(ref);
+    return saved;
+  };
+
+  // Refetch the item in the background; a failed refetch leaves the saved step alone.
+  private itemChanged(ref: TRef) {
+    void Promise.resolve()
+      .then(() => this.onItemChanged(ref))
+      .catch(() => undefined);
+  }
 
   remove = async ({ slug, projectId, issueId }: TRef, stepId: string) => {
     const next = (this.stepsByIssue[issueId] ?? []).filter((step) => step.id !== stepId);
     await this.optimistic(issueId, next, () => this.api.remove(slug, projectId, issueId, stepId));
+    this.itemChanged({ slug, projectId, issueId });
   };
 
   reorder = async ({ slug, projectId, issueId }: TRef, ordered: TStep[]) => {
@@ -99,5 +133,6 @@ export class StepsStore {
       )
     );
     this.set(issueId, saved);
+    this.itemChanged({ slug, projectId, issueId });
   };
 }
