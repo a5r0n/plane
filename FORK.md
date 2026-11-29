@@ -432,8 +432,10 @@ queues anything else for celery with 202. Its body cap is 25 MB (GitHub's own li
   pull_request events (kept in Redis for a day) or earlier rows. Once nothing is pending and 30 s
   have passed since the last completion (or since the PR was marked ready), one `ci` row says
   `passed`, `failed` (with the red job and context names) or `didn't run`, with `passed`: the
-  number of green job, run and context names, at the same latest attempts, and a new one only
-  when that changes. Only the newest run of each workflow and trigger counts, and only its latest
+  number of green checks, at the same latest attempts. Checks count apart: a job within its run,
+  a run with no green job of its own, a status by context, so same-named jobs in two workflows
+  are two checks. A new row is written only when the verdict or the failed names change, so
+  `passed` is the count as of that verdict. Only the newest run of each workflow and trigger counts, and only its latest
   attempt; a re-run seen through its jobs keeps the verdict pending until the run completes. A
   draft holds every verdict, by the latest draft event received; a PR with no row showing it
   ready holds only `didn't run`. A head the PR moved past whose only reds are cancellations gets

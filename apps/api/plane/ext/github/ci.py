@@ -53,7 +53,8 @@ def tally(checks):
     """checks: [(created_at, data)] oldest first.
 
     Returns None (no CI), (PENDING, None, None, None) or (verdict, failed names, the red conclusions,
-    the number of passed checks). Both counts are by name, at each run's latest attempt.
+    the number of passed checks). Both count checks (a job within its run, a status by context), at each
+    run's latest attempt.
     """
     runs, jobs, statuses = _collect(checks)
     if not runs and not jobs and not statuses:
@@ -72,15 +73,16 @@ def tally(checks):
     if any(status.get("state") == "pending" for status in statuses.values()):
         return (PENDING, None, None, None)
 
-    failed, reds, passed = [], set(), set()
+    # keyed by check, not name: jobs named alike in different workflows are different checks
+    failed, reds, passed = {}, set(), set()
     for job in jobs.values():
         if _attempt(job) != latest[job.get("run_id")]:
             continue
         if job.get("conclusion") in FAILED:
-            failed.append(job.get("name"))
+            failed[("job", job.get("run_id"), job.get("name"))] = job.get("name")
             reds.add(job.get("conclusion"))
         elif job.get("conclusion") == "success":
-            passed.add(job.get("name"))
+            passed.add(("job", job.get("run_id"), job.get("name")))
     for run_id, run in runs.items():
         if run.get("conclusion") in FAILED:
             reds.add(run.get("conclusion"))
@@ -89,20 +91,20 @@ def tally(checks):
                 for j in jobs.values()
             )
             if not named:
-                failed.append(run.get("name"))
+                failed[("run", run_id)] = run.get("name")
         elif run.get("conclusion") == "success" and not any(
             j.get("run_id") == run_id and j.get("conclusion") == "success" and _attempt(j) == latest[run_id]
             for j in jobs.values()
         ):
-            passed.add(run.get("name"))  # a green run counts once, through its jobs when it has some
+            passed.add(("run", run_id))  # a green run counts once, through its jobs when it has some
     for context, status in statuses.items():
         if status.get("state") in FAILED:
-            failed.append(context)
+            failed[("status", context)] = context
             reds.add(status.get("state"))
         elif status.get("state") == "success":
-            passed.add(context)
-    failed = sorted(set(failed))
-    passed = len(passed - set(failed))
+            passed.add(("status", context))
+    passed = len(passed - failed.keys())
+    failed = sorted(failed.values())
     if failed:
         return (FAILED_VERDICT, failed, reds, passed)
     return (PASSED, [], reds, passed) if passed else (DIDNT_RUN, [], reds, 0)

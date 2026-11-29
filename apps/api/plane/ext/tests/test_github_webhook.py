@@ -537,6 +537,16 @@ def test_skipped_jobs_count_as_neither(env, linked, scheduled):
 
 
 @pytest.mark.django_db
+def test_jobs_named_alike_in_different_workflows_count_apart(env, linked, scheduled):
+    ci_run(("build", "success"), name="Web")
+    ci_run(("build", "success"), run_id=2, name="API")
+    ci_run(("build", "failure"), conclusion="failure", run_id=3, name="Docs")
+    settle(linked)
+    [row] = rows(linked, verb="ci")
+    assert (json.loads(row.new_value)["failed"], json.loads(row.new_value)["passed"]) == (["build"], 2)
+
+
+@pytest.mark.django_db
 def test_a_green_run_whose_jobs_all_skipped_counts_once(env, linked, scheduled):
     ci_run(("build", "skipped"))
     settle(linked)
