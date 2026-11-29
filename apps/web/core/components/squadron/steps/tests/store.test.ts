@@ -171,6 +171,17 @@ describe("StepsStore", () => {
     expect(onItemChanged).toHaveBeenCalledTimes(1);
   });
 
+  it("refetches the item when a retry of a decided wait ends it the same way again", async () => {
+    const a = step({ status: "done", detail: "wait: children" });
+    const update = vi.fn().mockResolvedValue(a);
+    const onItemChanged = vi.fn();
+    const store = new StepsStore(api({ list: vi.fn().mockResolvedValue([a]), update }), undefined, onItemChanged);
+    await store.fetch(ref);
+    await store.update(ref, a.id, { status: "pending" });
+    await vi.waitFor(() => expect(onItemChanged).toHaveBeenCalledTimes(1));
+    expect(store.steps("i1")?.[0].status).toBe("done");
+  });
+
   it("inserts a new step at its position", async () => {
     const [a, b] = [step(), step()];
     const added = step({ title: "middle" });

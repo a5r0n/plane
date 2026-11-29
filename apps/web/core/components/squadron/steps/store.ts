@@ -88,8 +88,9 @@ export class StepsStore {
       issueId,
       (this.stepsByIssue[issueId] ?? []).map((step) => (step.id === stepId ? saved : step))
     );
-    // An edit with no status can still end the step: a detail that makes it a decided wait.
-    if (ENDED.has(saved.status) && saved.status !== before) this.itemChanged({ slug, projectId, issueId });
+    // A status write that ends the step (a decided wait retried ends again), or any edit that newly ends it.
+    if (ENDED.has(saved.status) && (data.status !== undefined || saved.status !== before))
+      this.itemChanged({ slug, projectId, issueId });
     return saved;
   };
 
