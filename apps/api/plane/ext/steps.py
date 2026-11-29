@@ -252,15 +252,16 @@ def run_effects(issue, old_value, new_value, actor_id, cause, origin, sent=None)
         effects.run(issue.id, step_id, outcome, actor_id, cause, origin, note=note)
 
 
-def record(request, issue, verb, comment, old_value, new_value, step_id=None, cause=None, sent=None):
-    """One activity row and an updated_at bump in this transaction; the issue webhook after commit."""
+def record(request, issue, verb, comment, old_value, new_value, step_id=None, cause=None, sent=None, agent=None):
+    """One activity row and an updated_at bump in this transaction; the issue webhook after commit.
+    `agent` replaces the request's agent on the stored row (a pressed button's label)."""
     activity, now = _row(issue, request.user.id, verb, comment, old_value, new_value, step_id)
     slug, origin = request.parser_context["kwargs"]["slug"], base_host(request=request, is_app=True)
     _after(issue, request.user.id, verb, old_value, new_value, step_id, slug, origin, now)
     provenance = from_request(request) or {}
     cause = cause or request.headers.get(AGENT_HEADER) or provenance.get("channel") or "app"
     run_effects(issue, old_value, new_value, request.user.id, cause, provenance, sent)  # before the waits it starts
-    record_provenance([activity], request)  # last: a wait it finishes writes after this row
+    record_provenance([activity], request, agent)  # last: a wait it finishes writes after this row
 
 
 def write_step(issue, step, data, actor_id, agent):
@@ -382,7 +383,9 @@ class StepDetailEndpoint(StepBase):
         if changed:
             comment = f"updated step {step.title!r}: {', '.join(changed)}"
             sent = (data.get("note") or "") if "note" in data else None
-            record(request, issue, "updated", comment, old, new, step_id=str(step.id), cause=cause, sent=sent)
+            record(
+                request, issue, "updated", comment, old, new, step_id=str(step.id), cause=cause, sent=sent, agent=cause
+            )
             step.refresh_from_db()  # a wait may have finished it
         return Response(step_read(step))
 
