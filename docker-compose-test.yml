@@ -119,6 +119,8 @@ services:
       # Magic-link tests mock the celery delay but the view first checks that
       # EMAIL_HOST is configured. Set a placeholder so the check passes.
       EMAIL_HOST: test-smtp.invalid
+      # Tests share one API key, so the default limit fails them by timing.
+      API_KEY_RATE_LIMIT: "100000/minute"
     volumes:
       - ./apps/api:/code
     working_dir: /code
