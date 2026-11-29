@@ -67,11 +67,12 @@ def task_provenance():
     return getattr(request, HEADER, None) or (getattr(request, "headers", None) or {}).get(HEADER)
 
 
-def record_provenance(activities, request=None):
-    """Store the provenance of `request` (else the running task's), then let wait steps react under it."""
+def record_provenance(activities, request=None, agent=None):
+    """Store the provenance of `request` (else the running task's), then let wait steps react under it.
+    `agent` replaces only the stored agent; waits still see the request's."""
     if not activities:
         return
-    provenance = _store(activities, request)
+    provenance = _store(activities, request, agent)
     token = ORIGIN.set(provenance)
     try:
         on_activity(activities)
@@ -84,7 +85,7 @@ def current_origin():
     return ORIGIN.get()
 
 
-def _store(activities, request):
+def _store(activities, request, agent=None):
     provenance = None
     try:
         with transaction.atomic():  # a savepoint: a failure here must not abort the caller's transaction
@@ -101,7 +102,7 @@ def _store(activities, request):
                         channel=provenance["channel"],
                         api_token_id=token,
                         client_session=(provenance.get("session") or "")[:LIMIT],
-                        client_agent=(provenance.get("agent") or "")[:LIMIT],
+                        client_agent=(agent or provenance.get("agent") or "")[:LIMIT],
                     )
                     for activity in activities
                 ],

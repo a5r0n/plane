@@ -182,6 +182,7 @@ before is ignored on its own; the step's other lines still count.
   set-path, a wait), as the finishing user (a wait: the step's last writer), after the step's row.
   Each change is a normal activity row and webhook, with provenance agent `effect:<cause>`
   (`button:<label>`, the request's agent, the channel, or `wait:<type>`).
+- A press stores `button:<label>` as the step row's own provenance agent, in place of the request's.
 - An item in a `completed` or `cancelled` state, or a state named in `hold`, is never changed; the
   step still finishes. A failing effect is logged and skipped: the finish and the other effects stay.
   A state or member gone since the write is skipped, and so is `next`/`previous` naming someone
@@ -329,6 +330,10 @@ property rows are written inline in the request, so they record the request's pr
 (`record_provenance(activities, request)`). A provenance failure is logged and never loses the
 activity.
 
+The web app's item history (`plane/ext/history.py`, the session `issues/<id>/history/` and its epic
+twin) adds the same `provenance` to each activity row, without `token`: `{channel, session, agent}`
+or `null`. Comment rows are unchanged.
+
 ## Web Push
 
 A user turns push on per device in Profile > Notifications ("Push on this device"), and picks the
@@ -426,8 +431,11 @@ queues anything else for celery with 202. Its body cap is 25 MB (GitHub's own li
   `checks` rows; a head sha finds its PR through the run's `pull_requests`, the heads seen in
   pull_request events (kept in Redis for a day) or earlier rows. Once nothing is pending and 30 s
   have passed since the last completion (or since the PR was marked ready), one `ci` row says
-  `passed`, `failed` (with the red job and context names) or `didn't run`, and a new one only
-  when that changes. Only the newest run of each workflow and trigger counts, and only its latest
+  `passed`, `failed` (with the red job and context names, one per red check; the row's text and wait notes show each name once) or `didn't run`, with `passed`: the
+  number of green checks, at the same latest attempts. Checks count apart: a job within its run,
+  a run with no green job of its own, a status by context, so same-named jobs in two workflows
+  are two checks. A new row is written only when the verdict or the failed names change, so
+  `passed` is the count as of that verdict. Only the newest run of each workflow and trigger counts, and only its latest
   attempt; a re-run seen through its jobs keeps the verdict pending until the run completes. A
   draft holds every verdict, by the latest draft event received; a PR with no row showing it
   ready holds only `didn't run`. A head the PR moved past whose only reds are cancellations gets

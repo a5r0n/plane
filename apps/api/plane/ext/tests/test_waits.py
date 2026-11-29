@@ -242,6 +242,12 @@ class TestCi:
         [step, _] = path(item)
         assert (step.status, step.note) == ("failed", "CI failed: test, lint")
 
+    def test_failed_names_a_check_red_in_several_runs_once(self, client, item):
+        set_path(client, item, CI_PATH[1:])
+        ci(item, "failed", failed=["build", "build", "lint"])
+        [step, _] = path(item)
+        assert step.note == "CI failed: build, lint"
+
     def test_didnt_run_and_other_prs_leave_it_pending(self, client, item):
         set_path(client, item, CI_PATH[1:])
         ci(item, "didn't run")

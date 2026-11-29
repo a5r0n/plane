@@ -64,6 +64,25 @@ describe("shown verbs", () => {
     expect(text("ci", { verdict: "didn't run", failed: [] })).toBe("CI didn't run on #32 at aaaaaaa");
   });
 
+  it("ci: counts passed and failed, and shortens a long failed list", () => {
+    const failed = ["A", "B", "C", "D", "E", "F", "G", "H", "I"];
+    expect(text("ci", { verdict: "failed", failed, passed: 6 })).toBe(
+      "CI failed on #32 at aaaaaaa: 6 passed, 9 failed (A, B, C +6)"
+    );
+    expect(text("ci", { verdict: "failed", failed: ["E2E"], passed: 0 })).toBe(
+      "CI failed on #32 at aaaaaaa: 0 passed, 1 failed (E2E)"
+    );
+    expect(text("ci", { verdict: "passed", failed: [], passed: 15 })).toBe("CI passed on #32 at aaaaaaa: 15 passed");
+  });
+
+  it("ci: lists a name red in several runs once, and counts each check", () => {
+    const failed = ["build", "build", "build", "lint"];
+    expect(text("ci", { verdict: "failed", failed, passed: 0 })).toBe(
+      "CI failed on #32 at aaaaaaa: 0 passed, 4 failed (build, lint)"
+    );
+    expect(text("ci", { verdict: "failed", failed })).toBe("CI failed on #32 at aaaaaaa: build, lint");
+  });
+
   it("links the PR in a new tab", () => {
     rows.l = row("reopened", {});
     const { container } = render(<IssueGithubActivity activityId="l" ends={undefined} />);

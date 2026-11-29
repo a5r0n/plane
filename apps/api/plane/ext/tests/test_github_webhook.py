@@ -147,6 +147,10 @@ def verdicts(issue):
     return [json.loads(r.new_value)["verdict"] for r in rows(issue, verb="ci")]
 
 
+def passed(issue):
+    return [json.loads(r.new_value)["passed"] for r in rows(issue, verb="ci")]
+
+
 # the endpoint
 
 
@@ -418,7 +422,7 @@ def test_ci_passed(env, linked, scheduled):
     settle(linked)
     [row] = rows(linked, verb="ci")
     assert (row.comment, row.old_value) == ("CI passed", "")
-    assert json.loads(row.new_value) == {"pr": URL, "head_sha": SHA, "verdict": PASSED, "failed": []}
+    assert json.loads(row.new_value) == {"pr": URL, "head_sha": SHA, "verdict": PASSED, "failed": [], "passed": 2}
 
 
 @pytest.mark.django_db
@@ -429,6 +433,7 @@ def test_ci_failed_names_the_failing_jobs_and_statuses(env, linked, scheduled):
     [row] = rows(linked, verb="ci")
     assert json.loads(row.new_value)["failed"] == ["React Doctor", "test"]
     assert row.comment == "CI failed: React Doctor, test"
+    assert json.loads(row.new_value)["passed"] == 1
 
 
 @pytest.mark.django_db
@@ -496,6 +501,7 @@ def test_a_rerun_that_passes_replaces_the_failed_attempt(env, linked, scheduled)
     deliver("workflow_run", run_event("completed", "success", attempt=2))
     settle(linked)
     assert verdicts(linked) == [FAILED_VERDICT, PASSED]
+    assert passed(linked) == [1, 2]  # the re-run's jobs replace the first attempt's, never add to them
 
 
 @pytest.mark.django_db
@@ -513,6 +519,48 @@ def test_a_newer_run_of_the_same_workflow_replaces_the_failed_one(env, linked, s
     ci_run(("test", "success"), run_id=2)
     settle(linked)
     assert verdicts(linked) == [FAILED_VERDICT, PASSED]
+
+
+@pytest.mark.django_db
+def test_an_older_run_of_the_same_workflow_is_not_counted(env, linked, scheduled):
+    ci_run(("test", "success"), ("lint", "success"))
+    ci_run(("test", "success"), run_id=2)
+    settle(linked)
+    assert passed(linked) == [1]
+
+
+@pytest.mark.django_db
+def test_skipped_jobs_count_as_neither(env, linked, scheduled):
+    ci_run(("build", "success"), ("docs", "skipped"))
+    settle(linked)
+    assert passed(linked) == [1]
+
+
+@pytest.mark.django_db
+def test_a_name_red_in_several_runs_reads_once(env, linked, scheduled):
+    ci_run(("build", "failure"), ("lint", "failure"), conclusion="failure", name="Web")
+    ci_run(("build", "failure"), conclusion="failure", run_id=2, name="API")
+    settle(linked)
+    [row] = rows(linked, verb="ci")
+    assert json.loads(row.new_value)["failed"] == ["build", "build", "lint"]
+    assert row.comment == "CI failed: build, lint"
+
+
+@pytest.mark.django_db
+def test_jobs_named_alike_in_different_workflows_count_apart(env, linked, scheduled):
+    ci_run(("build", "success"), name="Web")
+    ci_run(("build", "success"), run_id=2, name="API")
+    ci_run(("build", "failure"), conclusion="failure", run_id=3, name="Docs")
+    settle(linked)
+    [row] = rows(linked, verb="ci")
+    assert (json.loads(row.new_value)["failed"], json.loads(row.new_value)["passed"]) == (["build"], 2)
+
+
+@pytest.mark.django_db
+def test_a_green_run_whose_jobs_all_skipped_counts_once(env, linked, scheduled):
+    ci_run(("build", "skipped"))
+    settle(linked)
+    assert (verdicts(linked), passed(linked)) == ([PASSED], [1])
 
 
 @pytest.mark.django_db

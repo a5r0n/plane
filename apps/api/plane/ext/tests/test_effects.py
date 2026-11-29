@@ -322,6 +322,24 @@ class TestEffects:
         assert prov.client_agent == "effect:button:Approve"
         assert rows(item, "step").count() == 2  # set-path, then the press
 
+    def test_a_press_stores_the_button_label_as_the_step_rows_agent(
+        self, client, item, create_user, agent, people, django_capture_on_commit_callbacks
+    ):
+        step = approval_path(client, item, create_user, agent)[1]
+        with django_capture_on_commit_callbacks(execute=True):
+            client.patch(steps_url(item, f"{step.id}/"), {"action": "Approve"}, format="json", **AGENT)
+        step_row = rows(item, "step").last()
+        assert ActivityProvenance.objects.get(activity=step_row).client_agent == "button:Approve"
+        state_row = rows(item, "state").get()
+        assert ActivityProvenance.objects.get(activity=state_row).client_agent == "effect:button:Approve"
+
+    def test_a_plain_finish_keeps_the_request_agent(self, client, item, agent, django_capture_on_commit_callbacks):
+        set_path(client, item, [{"title": "Build"}])
+        step = path(item)[0]
+        with django_capture_on_commit_callbacks(execute=True):
+            client.patch(steps_url(item, f"{step.id}/"), {"status": "done"}, format="json", **AGENT)
+        assert ActivityProvenance.objects.get(activity=rows(item, "step").last()).client_agent == "pilot"
+
     def test_request_changes_comments_and_goes_back(
         self, client, item, create_user, agent, people, django_capture_on_commit_callbacks
     ):
