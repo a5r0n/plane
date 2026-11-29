@@ -31,6 +31,14 @@ from plane.ext.steps import (
     WorkItemByIdentifierAPIEndpoint,
     WorkItemDetailAPIEndpoint,
 )
+from plane.ext.templates import (
+    SessionStepApplyTemplateEndpoint,
+    SessionTemplateDetailEndpoint,
+    SessionTemplateListCreateEndpoint,
+    StepApplyTemplateEndpoint,
+    TemplateDetailEndpoint,
+    TemplateListCreateEndpoint,
+)
 from plane.ext.work_items import WorkItemListCreateAPIEndpoint
 
 PROJECT = "v1/workspaces/<str:slug>/projects/<uuid:project_id>/"
@@ -51,6 +59,11 @@ def step_patterns():
         yield path(steps, StepListCreateEndpoint.as_view(), name=f"squadron-{items}-steps")
         yield path(steps + "set-path/", StepSetPathEndpoint.as_view(), name=f"squadron-{items}-steps-set-path")
         yield path(steps + "reorder/", StepReorderEndpoint.as_view(), name=f"squadron-{items}-steps-reorder")
+        yield path(
+            steps + "apply-template/",
+            StepApplyTemplateEndpoint.as_view(),
+            name=f"squadron-{items}-steps-apply-template",
+        )
         yield path(steps + "<uuid:step_id>/", StepDetailEndpoint.as_view(), name=f"squadron-{items}-step")
         yield path(
             f"{PROJECT}{items}/<uuid:pk>/",
@@ -67,6 +80,11 @@ def step_patterns():
     yield path(steps, SessionStepListCreateEndpoint.as_view(), name="squadron-session-steps")
     yield path(steps + "set-path/", SessionStepSetPathEndpoint.as_view(), name="squadron-session-steps-set-path")
     yield path(steps + "reorder/", SessionStepReorderEndpoint.as_view(), name="squadron-session-steps-reorder")
+    yield path(
+        steps + "apply-template/",
+        SessionStepApplyTemplateEndpoint.as_view(),
+        name="squadron-session-steps-apply-template",
+    )
     yield path(steps + "<uuid:step_id>/", SessionStepDetailEndpoint.as_view(), name="squadron-session-step")
 
 
@@ -124,7 +142,27 @@ urlpatterns = [
         PropertyDetailEndpoint.as_view(http_method_names=["get", "patch", "delete"]),
         name="squadron-property",
     ),
+    path(
+        PROJECT + "step-templates/",
+        TemplateListCreateEndpoint.as_view(http_method_names=["get", "post"]),
+        name="squadron-step-templates",
+    ),
+    path(
+        PROJECT + "step-templates/<uuid:template_id>/",
+        TemplateDetailEndpoint.as_view(http_method_names=["get", "patch", "delete"]),
+        name="squadron-step-template",
+    ),
     # the web app's session twins
+    path(
+        SESSION_PROJECT + "step-templates/",
+        SessionTemplateListCreateEndpoint.as_view(http_method_names=["get", "post"]),
+        name="squadron-session-step-templates",
+    ),
+    path(
+        SESSION_PROJECT + "step-templates/<uuid:template_id>/",
+        SessionTemplateDetailEndpoint.as_view(http_method_names=["get", "patch", "delete"]),
+        name="squadron-session-step-template",
+    ),
     path(
         SESSION_PROJECT + "properties/",
         SessionPropertyListCreateEndpoint.as_view(http_method_names=["get", "post"]),
