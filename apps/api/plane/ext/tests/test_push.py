@@ -511,6 +511,7 @@ def test_first_sentence_skips_abbreviations_list_numbers_and_source_newlines(com
 
 def test_a_code_block_keeps_its_lines():
     assert push.lines('<pre\nclass="x"><code>$ ls</code></pre>') == ["$ ls"]
+    assert push.lines("<pre><code>a < b\nc > d</code></pre>") == ["a < b", "c > d"]
     assert push.lines("<pre><code>$ make test\nFAILED 3\nFAILED 4</code></pre><p>Fixed.</p>") == [
         "$ make test",
         "FAILED 3",

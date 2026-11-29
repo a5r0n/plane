@@ -48,7 +48,7 @@ MENTION = re.compile(
     r"<mention-component\b[^>]*\bentity_identifier=[\"']([^\"']+)[\"'][^>]*>(?:\s*</mention-component\s*>)?", re.I
 )
 PRE = re.compile(r"(<pre\b[^>]*>.*?</pre\s*>)", re.I | re.S)
-TAG_OR_NEWLINE = re.compile(r"<[^>]*>|\n")
+TAG_OR_NEWLINE = re.compile(r"</?[A-Za-z][^>]*>|\n")
 END = re.compile(r"[.!?]+(?=\s|$)")
 # a period after these doesn't end a sentence
 ABBREVIATIONS = {"e.g", "i.e", "vs", "cf", "etc", "approx"}
