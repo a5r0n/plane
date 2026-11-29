@@ -117,14 +117,14 @@ describe("describeStepActivity", () => {
       });
     });
 
-    it("leaves out a note an earlier outcome left behind", () => {
+    it("keeps a finish's note as before, even one an earlier write set", () => {
       expect(
         describeStepActivity({
           verb: "updated",
-          old_value: json({ title: "Build", status: "failed", note: "lint red" }),
-          new_value: json({ title: "Build", status: "done", note: "lint red" }),
+          old_value: json({ title: "Build", status: "pending", note: "PR #39 ready" }),
+          new_value: json({ title: "Build", status: "done", note: "PR #39 ready" }),
         })
-      ).toEqual({ text: "finished", title: "Build", note: undefined });
+      ).toEqual({ text: "finished", title: "Build", note: "PR #39 ready" });
     });
 
     it("reads a press as the button's label, with the note quoted", () => {

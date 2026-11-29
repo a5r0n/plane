@@ -57,12 +57,14 @@ const describe = (row: TRow): TStepText => {
   if (row.verb === "deleted" && old) return { text: "removed step", title: old.title };
   if (old && next) {
     if (old.status !== next.status) {
-      // a note left from an earlier outcome isn't this write's
-      const note = next.note && next.note !== old.note ? next.note : undefined;
+      const note = next.note || undefined;
       const agent = row.provenance?.agent ?? "";
       const finished = next.status === "done" || next.status === "failed";
-      if (finished && agent.startsWith("button:"))
-        return { text: "pressed", title: next.title, note: note && `"${note}"`, label: agent.slice("button:".length) };
+      if (finished && agent.startsWith("button:")) {
+        // a note left from before the press isn't the press's
+        const said = note && note !== old.note ? `"${note}"` : undefined;
+        return { text: "pressed", title: next.title, note: said, label: agent.slice("button:".length) };
+      }
       const why = agent.startsWith("wait:") ? { byWait: true } : {};
       if (next.status === "done") return { text: "finished", title: next.title, note, ...why };
       if (next.status === "failed") return { text: "marked failed", title: next.title, note, ...why };
