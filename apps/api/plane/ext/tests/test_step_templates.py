@@ -253,6 +253,12 @@ class TestApply:
         assert item.updated_at > before
         assert webhook.call_args.kwargs["field"] == "step"
 
+    def test_the_comment_quotes_the_name_as_written(self, client, project, item):
+        template = create(client, project, name="Ana's \\path", steps=[{"title": "t1"}]).json()
+        apply(client, item, template["id"])
+        row = IssueActivity.objects.get(issue=item, field="step")
+        assert row.comment == "applied template 'Ana's \\path' (1 steps)"
+
     def test_an_unset_role_refuses_and_writes_nothing(self, client, project, item):
         template = create(client, project, steps=[{"title": "a", "actor": "pilot"}, {"title": "b", "actor": "owner"}])
         response = apply(client, item, template.json()["id"])

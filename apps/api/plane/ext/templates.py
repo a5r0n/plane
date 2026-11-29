@@ -212,7 +212,7 @@ class StepApplyTemplateEndpoint(StepBase):
         steps[position:position] = added
         renumber(steps)
         new = path_data(issue_id)
-        record(request, issue, "updated", f"applied template {template.name!r} ({len(added)} steps)", old, new)
+        record(request, issue, "updated", f"applied template '{template.name}' ({len(added)} steps)", old, new)
         return Response(path_read(issue_id))  # a wait may have finished a step
 
 

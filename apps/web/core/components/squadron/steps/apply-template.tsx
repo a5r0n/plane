@@ -21,6 +21,12 @@ import { useSteps } from "./use-steps";
 
 type Ref = { workspaceSlug: string; projectId: string; issueId: string };
 
+/** Marks the open dialog so an item's peek stays open on clicks and Escape meant for it. */
+const KEEP_PEEK = "data-squadron-keep-peek";
+
+/** True while a squadron dialog is open over the page; the peek then leaves closing to it. */
+export const squadronDialogOpen = () => document.querySelector(`[${KEEP_PEEK}]`) !== null;
+
 type ModalProps = Ref & { isOpen: boolean; onClose: () => void };
 
 /** Pick one of the project's templates, see its steps, and copy them onto the end of the path. */
@@ -62,7 +68,7 @@ export const ApplyTemplateModal = observer(function ApplyTemplateModal(props: Mo
 
   return (
     <ModalCore isOpen={isOpen} handleClose={onClose} position={EModalPosition.CENTER} width={EModalWidth.XXL}>
-      <div className="flex flex-col gap-4 p-5">
+      <div className="flex flex-col gap-4 p-5" {...{ [KEEP_PEEK]: "" }}>
         <h3 className="text-16 font-medium text-primary">Apply a step template</h3>
         {templates.length === 0 ? (
           <p className="text-13 text-secondary">This project has no step templates yet.</p>
@@ -124,20 +130,20 @@ export const ApplyTemplateModal = observer(function ApplyTemplateModal(props: Mo
   );
 });
 
-/** Loads the project's templates once; a failed load leaves the button hidden. */
-const useTemplates = (workspaceSlug: string, projectId: string) => {
+/** The project's templates, fetched again on mount and whenever `open` turns true; a failed load keeps the last list. */
+const useTemplates = (workspaceSlug: string, projectId: string, open: boolean) => {
   const store = useSteps();
   useEffect(() => {
-    if (store.templates(projectId) === undefined) store.fetchTemplates(workspaceSlug, projectId).catch(() => undefined);
-  }, [store, workspaceSlug, projectId]);
+    store.fetchTemplates(workspaceSlug, projectId).catch(() => undefined);
+  }, [store, workspaceSlug, projectId, open]);
   return store.templates(projectId) ?? [];
 };
 
 /** "Apply template" beside "Add steps"; hidden while the project has no templates. */
 export const ApplyTemplateButton = observer(function ApplyTemplateButton(props: Ref & { disabled: boolean }) {
   const { workspaceSlug, projectId, issueId, disabled } = props;
-  const templates = useTemplates(workspaceSlug, projectId);
   const [open, setOpen] = useState(false);
+  const templates = useTemplates(workspaceSlug, projectId, open);
   if (templates.length === 0) return null;
   return (
     <>
@@ -162,8 +168,8 @@ export const ApplyTemplateButton = observer(function ApplyTemplateButton(props: 
 /** The same, as a quiet link under the path in the steps panel. */
 export const ApplyTemplateLink = observer(function ApplyTemplateLink(props: Ref) {
   const { workspaceSlug, projectId, issueId } = props;
-  const templates = useTemplates(workspaceSlug, projectId);
   const [open, setOpen] = useState(false);
+  const templates = useTemplates(workspaceSlug, projectId, open);
   if (templates.length === 0) return null;
   return (
     <>

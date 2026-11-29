@@ -4,6 +4,7 @@
  * See the LICENSE file for details.
  */
 
+import { useRef } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StepsStore } from "../store";
@@ -26,7 +27,9 @@ globalThis.ResizeObserver ??= class {
   disconnect() {}
 } as unknown as typeof ResizeObserver;
 
-const { ApplyTemplateButton } = await import("../apply-template");
+const { ApplyTemplateButton, squadronDialogOpen } = await import("../apply-template");
+const { default: usePeekOverviewOutsideClickDetector } = await import("@/hooks/use-peek-overview-outside-click");
+const { default: useKeypress } = await import("@/hooks/use-keypress");
 
 const TEMPLATES = [
   {
@@ -43,17 +46,18 @@ const TEMPLATES = [
 ];
 
 const storeWith = (templates: typeof TEMPLATES, applyTemplate = vi.fn().mockResolvedValue([step()])) => {
+  const fetchTemplates = vi.fn().mockResolvedValue(templates);
   const store = new StepsStore({
     list: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
     remove: vi.fn(),
     reorder: vi.fn(),
-    templates: vi.fn().mockResolvedValue(templates),
+    templates: fetchTemplates,
     applyTemplate,
   });
   state.store = store;
-  return { store, applyTemplate };
+  return { store, applyTemplate, fetchTemplates };
 };
 
 const button = () => <ApplyTemplateButton workspaceSlug="acme" projectId="p1" issueId="i1" disabled={false} />;
@@ -82,5 +86,63 @@ describe("ApplyTemplateButton", () => {
     expect(screen.getByText("1. patch")).toBeTruthy();
     fireEvent.click(screen.getByText("Apply to the end of the path"));
     await vi.waitFor(() => expect(applyTemplate).toHaveBeenCalledWith("acme", "p1", "i1", "t2"));
+  });
+});
+
+/** The peek's own close rules, as in issues/peek-overview/view.tsx, around the button. */
+function Peek({ onClose }: { onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  usePeekOverviewOutsideClickDetector(ref, () => !squadronDialogOpen() && onClose(), "i1");
+  useKeypress("Escape", () => !squadronDialogOpen() && onClose());
+  return <div ref={ref}>{button()}</div>;
+}
+
+const press = (element: Element) => {
+  fireEvent.mouseDown(element);
+  fireEvent.mouseUp(element);
+  fireEvent.click(element);
+};
+
+describe("ApplyTemplateButton inside an item's peek", () => {
+  it("picks and applies from the dialog without closing the peek", async () => {
+    const { applyTemplate } = storeWith(TEMPLATES);
+    const onClose = vi.fn();
+    render(<Peek onClose={onClose} />);
+    press(await screen.findByText("Apply template"));
+    press(await screen.findByText("Hotfix"));
+    expect(screen.getByText("1. patch")).toBeTruthy();
+    press(screen.getByText("Apply to the end of the path"));
+    await vi.waitFor(() => expect(applyTemplate).toHaveBeenCalledWith("acme", "p1", "i1", "t2"));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("lets Escape and the backdrop close only the dialog", async () => {
+    storeWith(TEMPLATES);
+    const onClose = vi.fn();
+    render(<Peek onClose={onClose} />);
+    press(await screen.findByText("Apply template"));
+    await screen.findByText("The usual path");
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await vi.waitFor(() => expect(squadronDialogOpen()).toBe(false));
+    expect(onClose).not.toHaveBeenCalled();
+
+    press(screen.getByText("Apply template"));
+    await screen.findByText("The usual path");
+    const backdrop = document.querySelector(".bg-backdrop");
+    expect(backdrop).toBeTruthy();
+    fireEvent.mouseDown(backdrop!);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await vi.waitFor(() => expect(squadronDialogOpen()).toBe(false));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("fetches the templates again when the dialog opens", async () => {
+    const { fetchTemplates } = storeWith(TEMPLATES);
+    render(button());
+    press(await screen.findByText("Apply template"));
+    await vi.waitFor(() => expect(fetchTemplates).toHaveBeenCalledTimes(2));
   });
 });
