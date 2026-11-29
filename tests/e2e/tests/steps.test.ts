@@ -195,6 +195,27 @@ describe("step buttons and outcome effects on the v1 API", () => {
     expect(item.assignees).toEqual([stack.userId]);
   });
 
+  // effect rows come from the celery task, which this stack doesn't run; pytest covers them
+  it("a press by an agent reads in the web app's history as the button, without the token", async () => {
+    const itemId = (await api.call<{ id: string }>("POST", items, { name: "Steps E2E press history" })).id;
+    const [review] = await api.call<Step[]>("POST", `${items}${itemId}/steps/set-path/`, {
+      steps: [
+        { title: "review", detail },
+        { title: "build", actor: stack.userId },
+      ],
+    });
+    const client = { "X-Client-Session": "sess-press", "X-Client-Agent": "pilot" };
+    await api.call("PATCH", `${items}${itemId}/steps/${review.id}/`, { action: "Approve" }, client);
+
+    type Provenance = Record<string, string | null> | null;
+    const history = await session<(Activity & { provenance?: Provenance })[]>(
+      "GET",
+      `projects/${stack.projectId}/issues/${itemId}/history/?activity_type=issue-property`
+    );
+    const press = history.find((row) => row.field === "step" && row.new_value?.includes('"done"'));
+    expect(press?.provenance).toEqual({ channel: "api", session: "sess-press", agent: "button:Approve" });
+  });
+
   it("leaves a Done item alone while the step still finishes", async () => {
     const done = await stateNamed("Done");
     const itemId = (await api.call<{ id: string }>("POST", items, { name: "Steps E2E held", state: done })).id;
