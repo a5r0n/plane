@@ -52,7 +52,8 @@ def _newest_runs(runs):
 def tally(checks):
     """checks: [(created_at, data)] oldest first.
 
-    Returns None (no CI), (PENDING, None, None) or (verdict, failed names, the red conclusions).
+    Returns None (no CI), (PENDING, None, None, None) or (verdict, failed names, the red conclusions,
+    the number of passed checks). Both counts are by name, at each run's latest attempt.
     """
     runs, jobs, statuses = _collect(checks)
     if not runs and not jobs and not statuses:
@@ -67,11 +68,11 @@ def tally(checks):
         latest[run_id] = max(latest.get(run_id, 0), _attempt(run))
     # GitHub sends no `requested` for a re-run, so a newer attempt seen through its jobs is still running
     if any(run.get("status") != "completed" or _attempt(run) < latest[run_id] for run_id, run in runs.items()):
-        return (PENDING, None, None)
+        return (PENDING, None, None, None)
     if any(status.get("state") == "pending" for status in statuses.values()):
-        return (PENDING, None, None)
+        return (PENDING, None, None, None)
 
-    failed, reds, green = [], set(), False
+    failed, reds, passed = [], set(), set()
     for job in jobs.values():
         if _attempt(job) != latest[job.get("run_id")]:
             continue
@@ -79,7 +80,7 @@ def tally(checks):
             failed.append(job.get("name"))
             reds.add(job.get("conclusion"))
         elif job.get("conclusion") == "success":
-            green = True
+            passed.add(job.get("name"))
     for run_id, run in runs.items():
         if run.get("conclusion") in FAILED:
             reds.add(run.get("conclusion"))
@@ -89,17 +90,22 @@ def tally(checks):
             )
             if not named:
                 failed.append(run.get("name"))
-        elif run.get("conclusion") == "success":
-            green = True
+        elif run.get("conclusion") == "success" and not any(
+            j.get("run_id") == run_id and j.get("conclusion") == "success" and _attempt(j) == latest[run_id]
+            for j in jobs.values()
+        ):
+            passed.add(run.get("name"))  # a green run counts once, through its jobs when it has some
     for context, status in statuses.items():
         if status.get("state") in FAILED:
             failed.append(context)
             reds.add(status.get("state"))
         elif status.get("state") == "success":
-            green = True
+            passed.add(context)
+    failed = sorted(set(failed))
+    passed = len(passed - set(failed))
     if failed:
-        return (FAILED_VERDICT, sorted(set(failed)), reds)
-    return (PASSED, [], reds) if green else (DIDNT_RUN, [], reds)
+        return (FAILED_VERDICT, failed, reds, passed)
+    return (PASSED, [], reds, passed) if passed else (DIDNT_RUN, [], reds, 0)
 
 
 def line(result, failed):

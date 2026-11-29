@@ -203,5 +203,5 @@ def _judge(project_id, issue_id, url, sha):
             return
         if last == (result[0], result[1]):
             return
-        value = {"pr": url, "head_sha": sha, "verdict": result[0], "failed": result[1]}
+        value = {"pr": url, "head_sha": sha, "verdict": result[0], "failed": result[1], "passed": result[3]}
         _write(project_id, issue_id, "ci", value, ci.line(result[0], result[1]), "")
