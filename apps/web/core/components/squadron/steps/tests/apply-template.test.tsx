@@ -4,13 +4,16 @@
  * See the LICENSE file for details.
  */
 
-import { useRef } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StepsStore } from "../store";
 import { step } from "./fixtures";
 
-const state = vi.hoisted(() => ({ store: undefined as unknown }));
+const state = vi.hoisted(() => ({
+  store: undefined as unknown,
+  closePeek: (() => undefined) as (value: undefined) => void,
+  widgets: undefined as undefined | (() => unknown),
+}));
 vi.mock("../use-steps", () => ({ useSteps: () => state.store }));
 vi.mock("@/hooks/store/use-member", () => ({
   useMember: () => ({ getUserDetails: (id: string) => (id === "u1" ? { display_name: "Dana" } : undefined) }),
@@ -18,6 +21,21 @@ vi.mock("@/hooks/store/use-member", () => ({
 vi.mock("@/components/issues/issue-detail-widgets/widget-button", () => ({
   IssueDetailWidgetButton: ({ title }: { title: string }) => <span>{title}</span>,
 }));
+// the real peek view, with its store and heavy children stubbed; the widgets row renders the button
+vi.mock("@/hooks/store/use-issue-detail", () => ({
+  useIssueDetail: () => ({
+    setPeekIssue: state.closePeek,
+    isAnyModalOpen: false,
+    issue: { getIssueById: () => ({ id: "i1" }) },
+  }),
+}));
+vi.mock("@/components/issues/peek-overview/header", () => ({ IssuePeekOverviewHeader: () => null }));
+vi.mock("@/components/issues/peek-overview/issue-detail", () => ({ PeekOverviewIssueDetails: () => null }));
+vi.mock("@/components/issues/peek-overview/properties", () => ({ PeekOverviewProperties: () => null }));
+vi.mock("@/components/issues/peek-overview/loader", () => ({ IssuePeekOverviewLoader: () => null }));
+vi.mock("@/components/issues/peek-overview/error", () => ({ IssuePeekOverviewError: () => null }));
+vi.mock("@/components/issues/issue-detail/issue-activity", () => ({ IssueActivity: () => null }));
+vi.mock("@/components/issues/issue-detail-widgets", () => ({ IssueDetailWidgets: () => state.widgets?.() ?? null }));
 vi.mock("@plane/propel/toast", () => ({ TOAST_TYPE: { SUCCESS: "success", ERROR: "error" }, setToast: vi.fn() }));
 
 // the modal's dialog measures itself; jsdom has no ResizeObserver
@@ -28,8 +46,7 @@ globalThis.ResizeObserver ??= class {
 } as unknown as typeof ResizeObserver;
 
 const { ApplyTemplateButton, squadronDialogOpen } = await import("../apply-template");
-const { default: usePeekOverviewOutsideClickDetector } = await import("@/hooks/use-peek-overview-outside-click");
-const { default: useKeypress } = await import("@/hooks/use-keypress");
+const { IssueView } = await import("@/components/issues/peek-overview/view");
 
 const TEMPLATES = [
   {
@@ -89,13 +106,14 @@ describe("ApplyTemplateButton", () => {
   });
 });
 
-/** The peek's own close rules, as in issues/peek-overview/view.tsx, around the button. */
-function Peek({ onClose }: { onClose: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  usePeekOverviewOutsideClickDetector(ref, () => !squadronDialogOpen() && onClose(), "i1");
-  useKeypress("Escape", () => !squadronDialogOpen() && onClose());
-  return <div ref={ref}>{button()}</div>;
-}
+/** An item's peek (the real IssueView) whose widgets row holds the button; onClose sees the peek closing. */
+const Peek = ({ onClose }: { onClose: () => void }) => {
+  state.closePeek = onClose;
+  state.widgets = button;
+  return (
+    <IssueView workspaceSlug="acme" projectId="p1" issueId="i1" is_archived={false} issueOperations={{} as never} />
+  );
+};
 
 const press = (element: Element) => {
   fireEvent.mouseDown(element);
