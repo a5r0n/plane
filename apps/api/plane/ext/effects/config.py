@@ -15,6 +15,7 @@ log = logging.getLogger("plane.ext.effects")
 DEFAULT = Path(__file__).with_name("defaults.json")
 ENV = "SQUADRON_STEP_EFFECTS"
 LINES = ("actions", "on done", "on failed")
+ROLES = ("pilot", "wingman")  # template roles set here; owner is the project lead
 
 
 class ConfigError(ValueError):
@@ -30,6 +31,13 @@ def _check(data, path):
         raise ConfigError(f"{path}: people must be a list of user ids")
     if "hold" in data and (not isinstance(data["hold"], list) or not all(isinstance(h, str) for h in data["hold"])):
         raise ConfigError(f"{path}: hold must be a list of state names")
+    roles = data.get("roles", {})
+    if (
+        not isinstance(roles, dict)
+        or not set(roles) <= set(ROLES)
+        or not all(isinstance(r, str) for r in roles.values())
+    ):
+        raise ConfigError(f"{path}: roles maps {', '.join(ROLES)} to user ids")
     hops = data.get("max_hops", 0)
     if isinstance(hops, bool) or not isinstance(hops, int) or hops < 0:
         raise ConfigError(f"{path}: max_hops must be a whole number")
@@ -58,7 +66,7 @@ def _read(path):
 
 
 def settings():
-    """people, hold, max_hops and person lines; a bad override file is logged and left out."""
+    """people, roles, hold, max_hops and person lines; a bad override file is logged and left out."""
     found = dict(_read(DEFAULT))
     extra = os.environ.get(ENV, "").strip()
     if extra:

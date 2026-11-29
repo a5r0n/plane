@@ -37,7 +37,7 @@ export function IssueDetailWidgetActionButtons(props: Props) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       {/* squadron */}
-      <AddStepsButton issueId={issueId} disabled={disabled} />
+      <AddStepsButton workspaceSlug={workspaceSlug} projectId={projectId} issueId={issueId} disabled={disabled} />
       {!hideWidgets?.includes("sub-work-items") && (
         <SubIssuesActionButton
           issueId={issueId}

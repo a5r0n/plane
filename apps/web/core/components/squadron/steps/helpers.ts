@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import type { TCurrentStep, TStep, TStepSummary, TStepTone } from "./types";
+import type { TCurrentStep, TStep, TStepSummary, TStepTone, TTemplateRole } from "./types";
 
 export const isOpen = (step: Pick<TStep, "status">) => step.status === "pending" || step.status === "failed";
 
@@ -77,3 +77,20 @@ export const fromLocalInput = (value: string) => (value ? new Date(value).toISOS
 
 /** Stable callback ref: focuses an editor once, when it mounts. */
 export const focusOnMount = (el: HTMLElement | null) => el?.focus();
+
+const ROLES: Record<TTemplateRole, string> = { owner: "Owner", pilot: "Pilot", wingman: "Wingman" };
+
+/** A template step's role actor as a label, or undefined when the actor is a member id or nobody. */
+export const roleLabel = (actor: string | null): string | undefined =>
+  actor && actor in ROLES ? ROLES[actor as TTemplateRole] : undefined;
+
+// The lines that drive a step, matched as the server parses them: lowercase `on` and `actions`, any-case `wait`.
+const EFFECT_LINE = /^[ \t]*(on[ \t]+[\w-]+|actions)[ \t]*:/;
+const WAIT_LINE = /^[ \t]*wait:/i;
+
+/** A step detail's buttons, outcome effects and waits, trimmed, in order; prose is left out. */
+export const drivingLines = (detail: string): string[] =>
+  detail
+    .split("\n")
+    .filter((line) => EFFECT_LINE.test(line) || WAIT_LINE.test(line))
+    .map((line) => line.trim());

@@ -1,5 +1,6 @@
 {
   "people": [],
+  "roles": {},
   "hold": ["On Hold"],
   "max_hops": 5,
   "person": {

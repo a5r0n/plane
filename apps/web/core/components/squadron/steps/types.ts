@@ -35,3 +35,8 @@ export type TStepSummary = { done: number; total: number; current: TCurrentStep 
 
 // How a step reads to the viewer: their turn (amber), failed (red), waiting (grey), or neutral.
 export type TStepTone = "turn" | "failed" | "waiting" | "neutral";
+
+// A template step's actor: a member id, a role resolved when the template is applied, or nobody.
+export type TTemplateRole = "owner" | "pilot" | "wingman";
+export type TTemplateStep = { title: string; detail: string; actor: string | null };
+export type TStepTemplate = { id: string; name: string; description: string; steps: TTemplateStep[] };

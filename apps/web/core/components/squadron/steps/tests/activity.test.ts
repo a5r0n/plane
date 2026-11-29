@@ -48,5 +48,13 @@ describe("describeStepActivity", () => {
       describeStepActivity({ verb: "updated", old_value: "[]", new_value: path, comment: "set the path (2 steps)" })
         .text
     ).toBe("replaced the path (2 steps)");
+    expect(
+      describeStepActivity({
+        verb: "updated",
+        old_value: "[]",
+        new_value: path,
+        comment: "applied template 'Ship' (2 steps)",
+      }).text
+    ).toBe("applied template 'Ship' (2 steps)");
   });
 });

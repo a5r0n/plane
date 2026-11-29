@@ -17,6 +17,7 @@ import { IssueDetailWidgetButton } from "@/components/issues/issue-detail-widget
 import { useMember } from "@/hooks/store/use-member";
 import { useUser } from "@/hooks/store/user";
 // local imports
+import { ApplyTemplateButton, ApplyTemplateLink } from "./apply-template";
 import { summarize } from "./helpers";
 import { Track } from "./track/track";
 import type { TActor, TStepHandlers } from "./track/types";
@@ -132,6 +133,11 @@ export const StepsPanel = observer(function StepsPanel({ workspaceSlug, projectI
               />
             )}
           />
+          {!disabled && (
+            <div className="mt-2">
+              <ApplyTemplateLink workspaceSlug={workspaceSlug} projectId={projectId} issueId={issueId} />
+            </div>
+          )}
         </div>
       </Collapsible>
       {!disabled && current && current.actor === viewer?.id && (
@@ -146,22 +152,37 @@ export const StepsPanel = observer(function StepsPanel({ workspaceSlug, projectI
   );
 });
 
-/** "Add steps" in the widget buttons row: opens the panel with an editor. */
+/** "Add steps" in the widget buttons row: opens the panel with an editor; "Apply template" beside it. */
 export const AddStepsButton = observer(function AddStepsButton({
+  workspaceSlug,
+  projectId,
   issueId,
   disabled,
 }: {
+  workspaceSlug: string;
+  projectId: string;
   issueId: string;
   disabled: boolean;
 }) {
   const store = useSteps();
+  const hasSteps = (store.steps(issueId)?.length ?? 0) > 0;
   return (
-    <button type="button" disabled={disabled} onClick={() => store.setAdding(issueId, true)}>
-      <IssueDetailWidgetButton
-        title="Add steps"
-        icon={<ListChecks className="h-3.5 w-3.5 flex-shrink-0" strokeWidth={2} />}
-        disabled={disabled}
-      />
-    </button>
+    <>
+      <button type="button" disabled={disabled} onClick={() => store.setAdding(issueId, true)}>
+        <IssueDetailWidgetButton
+          title="Add steps"
+          icon={<ListChecks className="h-3.5 w-3.5 flex-shrink-0" strokeWidth={2} />}
+          disabled={disabled}
+        />
+      </button>
+      {!hasSteps && (
+        <ApplyTemplateButton
+          workspaceSlug={workspaceSlug}
+          projectId={projectId}
+          issueId={issueId}
+          disabled={disabled}
+        />
+      )}
+    </>
   );
 });
