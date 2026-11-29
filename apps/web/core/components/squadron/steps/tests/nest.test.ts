@@ -33,6 +33,7 @@ describe("nestEffects", () => {
 
   it("nests on an equal timestamp", () => {
     expect(nestEffects([step("a", "T1", "pending", "done"), effect("e", "T1", "app")]).children).toEqual({ a: ["e"] });
+    expect(nestEffects([effect("e", "T1", "app"), step("a", "T1", "pending", "done")]).children).toEqual({ a: ["e"] });
   });
 
   it("prefers the step whose cause matches the effect", () => {

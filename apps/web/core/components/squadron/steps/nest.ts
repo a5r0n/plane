@@ -34,6 +34,8 @@ export const finishes = (row: TNestRow): boolean => {
   });
 };
 
+const isEffect = (row: TNestRow) => (row.provenance?.agent ?? "").startsWith(EFFECT);
+
 /** The cause a step row hands its effects: its agent, else its channel. */
 const causeOf = (row: TNestRow) => row.provenance?.agent || row.provenance?.channel || "";
 
@@ -42,8 +44,8 @@ const causeOf = (row: TNestRow) => row.provenance?.agent || row.provenance?.chan
  * step, preferring one whose cause matches; with none, they stay top-level.
  */
 export const nestEffects = (rows: TNestRow[]): { children: Record<string, string[]>; nested: Set<string> } => {
-  // stable: rows with the same time keep their list order
-  const ordered = sortBy(rows, (row) => row.created_at);
+  // on the same time an effect goes after its step, whichever way the list is sorted
+  const ordered = sortBy(rows, [(row) => row.created_at, (row) => isEffect(row)]);
   const children: Record<string, string[]> = {};
   const nested = new Set<string>();
   const parents: TNestRow[] = [];
