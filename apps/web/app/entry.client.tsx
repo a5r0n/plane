@@ -10,6 +10,7 @@ import { HydratedRouter } from "react-router/dom";
 
 import polyfills from "@/lib/polyfills";
 import { isStaleAssetErrorMessage, recoverFromStaleAsset } from "@/lib/stale-asset-error";
+import { updatePushWorker } from "@/components/squadron/push/device"; // squadron
 
 void polyfills;
 
@@ -29,6 +30,9 @@ if (import.meta.env.PROD) {
     if (isStaleAssetErrorMessage(reason)) recoverFromStaleAsset();
   });
 }
+
+// squadron: pick up a changed push worker on every load
+updatePushWorker().catch(() => undefined);
 
 startTransition(() => {
   hydrateRoot(

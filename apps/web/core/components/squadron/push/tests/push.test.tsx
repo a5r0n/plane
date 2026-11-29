@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { keyBytes } from "../device";
+import { keyBytes, updatePushWorker } from "../device";
 import { PushSettings } from "../push-settings";
 import type { TPushApi, TPushSettings } from "../service";
 
@@ -151,20 +151,57 @@ describe("push-sw.js", () => {
     expect(new Set(Object.keys(load().handlers))).toEqual(new Set(["install", "notificationclick", "push"]));
   });
 
-  it("shows the push's title, line and item tag", () => {
+  const show = (data: Record<string, unknown>) => {
     const { handlers, self } = load();
-    const data = { title: "PU-1 Ship push", body: "Pilot assigned you", url: "/ws/browse/PU-1/", tag: "i1" };
     handlers.push({ data: { json: () => data }, waitUntil: vi.fn() });
-    expect(self.registration.showNotification).toHaveBeenCalledWith(
-      "PU-1 Ship push",
-      expect.objectContaining({ body: "Pilot assigned you", tag: "i1", data: { url: "/ws/browse/PU-1/" } })
-    );
+    return self.registration.showNotification.mock.calls[0];
+  };
+
+  it("shows the push's title, body, item tag, icon, badge and sound", () => {
+    const data = {
+      title: "Ship push",
+      body: "PU-1 · Done by Pilot",
+      url: "/ws/browse/PU-1/",
+      tag: "i1",
+      icon: "/push/done.png",
+      badge: "/push/badge.png",
+      silent: true,
+    };
+    expect(show(data)).toEqual([
+      "Ship push",
+      {
+        body: "PU-1 · Done by Pilot",
+        tag: "i1",
+        renotify: true,
+        icon: "https://plane.example/push/done.png",
+        badge: "https://plane.example/push/badge.png",
+        silent: true,
+        data: { url: "/ws/browse/PU-1/" },
+      },
+    ]);
+  });
+
+  it.each(["https://evil.example/i.png", "//evil.example/i.png", "/\\evil.example/i.png", "/\t/evil.example/i.png"])(
+    "keeps the app icon and no badge for %j",
+    (url) => {
+      const [, options] = show({ title: "t", icon: url, badge: url });
+      expect(options.icon).toBe("/icons/icon-192x192.png");
+      expect(options).not.toHaveProperty("badge");
+    }
+  );
+
+  it("sends no sound flag or image it wasn't given", () => {
+    const [, options] = show({ title: "t", image: "/push/done.png" });
+    expect(options).not.toHaveProperty("silent");
+    expect(options).not.toHaveProperty("image");
   });
 
   it.each([
     ["/ws/browse/PU-1/", "https://plane.example/ws/browse/PU-1/"],
     ["https://evil.example/x", "https://plane.example/"],
     ["//evil.example/x", "https://plane.example/"],
+    ["/\\evil.example/x", "https://plane.example/"],
+    ["/\t/evil.example/x", "https://plane.example/"],
   ])("opens %s as %s", async (url, opened) => {
     const { handlers, self } = load();
     let done: Promise<unknown> = Promise.resolve();
@@ -174,5 +211,32 @@ describe("push-sw.js", () => {
     });
     await done;
     expect(self.clients.openWindow).toHaveBeenCalledWith(opened);
+  });
+});
+
+describe("updatePushWorker", () => {
+  const stub = (scriptURL: string) => {
+    const update = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("PushManager", function PushManager() {});
+    vi.stubGlobal("Notification", function Notification() {});
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { getRegistration: vi.fn().mockResolvedValue({ active: { scriptURL }, update }) },
+    });
+    return update;
+  };
+
+  it("fetches the push worker again", async () => {
+    const update = stub("https://plane.example/push-sw.js");
+    await updatePushWorker();
+    expect(update).toHaveBeenCalledOnce();
+    Reflect.deleteProperty(navigator, "serviceWorker");
+  });
+
+  it("leaves another worker alone", async () => {
+    const update = stub("https://plane.example/other-sw.js");
+    await updatePushWorker();
+    expect(update).not.toHaveBeenCalled();
+    Reflect.deleteProperty(navigator, "serviceWorker");
   });
 });

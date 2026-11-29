@@ -282,9 +282,22 @@ kinds for all their devices. Each kind is on until switched off (`squadron_ext_p
   follow stay under the Finished switch alone.
 
 No one gets a push for their own change, and a receiver gets at most one push per change, under
-the first of its kinds they have on, from an active project member's view. The push is `<ID>-<seq> <item name>` and one line ("Ana assigned you",
-"Ana moved it to Done"); it never carries the description or a comment. Its tag is the item, and
-tapping it opens the item.
+the first of its kinds they have on, from an active project member's view.
+
+What a push shows, so it reads from a lock screen: the title is the item name; the body starts with
+the identifier (Windows shows only one body line) and then one line per event:
+
+| Event              | Body                                                                                            | Icon                             |
+| ------------------ | ----------------------------------------------------------------------------------------------- | -------------------------------- |
+| Assigned you       | `PU-1 · Needs you: <your current step>`, or `Needs you: Ana assigned you`                       | `push/needs-you.png`, with sound |
+| Comment or mention | `PU-1 · Ana: <first sentence of the comment>`, or `Ana commented` / `Ana mentioned you`         | `push/comment.png`, with sound   |
+| Finished           | `PU-1 · Done: <first line of the actor's comment from the 10 minutes before>`, or `Done by Ana` | `push/done.png`, silent          |
+
+Title and body are cut at a word at 200 characters, a ` (agent)` suffix is dropped from names, and a
+mention in a comment reads `@name`.
+A push never carries the description. The badge is `push/badge.png` (the white Plane logo, for
+Android's status bar). Its tag is the item, so a new push replaces the item's last one, and tapping
+it opens the item.
 
 How it's sent (`plane/ext/push.py`): after `notifications` saves the inbox rows, a hook (see Hook
 log) calls `enqueue`, which only queues `send_push` and never raises. `send_push` works out the
@@ -306,7 +319,10 @@ sender checks again before each send.
 The browser side is `public/push-sw.js`, registered at scope `/`. It handles only `push` and
 `notificationclick` and has no `fetch` handler, so it never serves a page: showing a push needs no
 login session, and a failed update check (say, redirected to a login proxy) leaves the installed
-worker running.
+worker running. It loads `icon` and `badge` only from addresses on its own origin (the icons are
+same-origin static files in `public/push/`) and keeps the app icon otherwise. nginx serves it with
+`Cache-Control: no-cache`, and the app calls `registration.update()` on every load, so a changed
+worker reaches devices without turning push off and on.
 
 Configuration: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (raw P-256 keys, base64url) and
 `VAPID_SUBJECT` (`mailto:` or `https:` contact) in the API and worker env. With any of them unset,
