@@ -244,21 +244,22 @@ def _after(issue, actor_id, verb, old_value, new_value, step_id, slug, origin, n
     )
 
 
-def run_effects(issue, old_value, new_value, actor_id, cause, origin):
-    """The effects of every step this write finished, in path order."""
+def run_effects(issue, old_value, new_value, actor_id, cause, origin, sent=None):
+    """The effects of every step this write finished, in path order. `sent` is a single-step write's
+    note, as sent; otherwise a note counts as written only when this write changed it."""
     for step_id, outcome in effects.finishes(old_value, new_value):
-        note = effects.written_note(old_value, new_value, step_id)
+        note = sent if sent is not None else effects.written_note(old_value, new_value, step_id)
         effects.run(issue.id, step_id, outcome, actor_id, cause, origin, note=note)
 
 
-def record(request, issue, verb, comment, old_value, new_value, step_id=None, cause=None):
+def record(request, issue, verb, comment, old_value, new_value, step_id=None, cause=None, sent=None):
     """One activity row and an updated_at bump in this transaction; the issue webhook after commit."""
     activity, now = _row(issue, request.user.id, verb, comment, old_value, new_value, step_id)
     slug, origin = request.parser_context["kwargs"]["slug"], base_host(request=request, is_app=True)
     _after(issue, request.user.id, verb, old_value, new_value, step_id, slug, origin, now)
     provenance = from_request(request) or {}
     cause = cause or request.headers.get(AGENT_HEADER) or provenance.get("channel") or "app"
-    run_effects(issue, old_value, new_value, request.user.id, cause, provenance)  # before the waits this row starts
+    run_effects(issue, old_value, new_value, request.user.id, cause, provenance, sent)  # before the waits it starts
     record_provenance([activity], request)  # last: a wait it finishes writes after this row
 
 
@@ -380,7 +381,8 @@ class StepDetailEndpoint(StepBase):
         changed = [key for key in StepInputSerializer.Meta.fields if old.get(key) != new.get(key)]
         if changed:
             comment = f"updated step {step.title!r}: {', '.join(changed)}"
-            record(request, issue, "updated", comment, old, new, step_id=str(step.id), cause=cause)
+            sent = (data.get("note") or "") if "note" in data else None
+            record(request, issue, "updated", comment, old, new, step_id=str(step.id), cause=cause, sent=sent)
             step.refresh_from_db()  # a wait may have finished it
         return Response(step_read(step))
 

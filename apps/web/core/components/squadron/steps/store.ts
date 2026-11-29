@@ -81,13 +81,15 @@ export class StepsStore {
 
   update = async ({ slug, projectId, issueId }: TRef, stepId: string, data: TStepInput) => {
     const steps = this.stepsByIssue[issueId] ?? [];
+    const before = steps.find((step) => step.id === stepId)?.status;
     const next = steps.map((step) => (step.id === stepId ? Object.assign({}, step, data) : step));
     const saved = await this.optimistic(issueId, next, () => this.api.update(slug, projectId, issueId, stepId, data));
     this.set(
       issueId,
       (this.stepsByIssue[issueId] ?? []).map((step) => (step.id === stepId ? saved : step))
     );
-    if (data.status && ENDED.has(saved.status)) this.itemChanged({ slug, projectId, issueId });
+    // An edit with no status can still end the step: a detail that makes it a decided wait.
+    if (ENDED.has(saved.status) && saved.status !== before) this.itemChanged({ slug, projectId, issueId });
     return saved;
   };
 

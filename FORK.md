@@ -167,8 +167,9 @@ failure stays.
 names buttons (`done` or `failed`; `failed` always needs a note), and `on done: ...` / `on failed: ...`
 name effects: `state=<state name>`, `assign=next|previous|<member>` (the actor of the next or previous
 step, passing over skipped steps, or a project member or admin by id or display name, never a guest;
-it replaces the assignees) and `comment` (the note the finishing write set, as a comment; a note
-kept from before is never posted). Only lowercase `on done`/`on failed` count; another `on <word>:`
+it replaces the assignees) and `comment` (the note the finishing write set, as a comment: the note a
+PATCH or press sends, or for set-path and waits a note the write changed; a note kept from before is
+never posted). Only lowercase `on done`/`on failed` count; another `on <word>:`
 line is prose unless it reads like effects, then 400. A write with a malformed line, an unknown state or a
 non-member gets 400; a detail resent unchanged is never refused. On read, a bad line kept from
 before is ignored on its own; the step's other lines still count.
@@ -192,8 +193,9 @@ before is ignored on its own; the step's other lines still count.
   `people` gets the `person` lines under its own (a line of its own wins). `people` is empty by
   default, so the defaults do nothing until configured. A bad override file is logged and ignored.
 - Web: on the current step, buttons replace Finish / Failed (Skip stays; Retry stays on a failed
-  step); a `note` button opens the note form. After a press, a finish, failure or skip, an add, a
-  delete or a reorder the item is fetched again, since effects (or a wait they start) may have changed it.
+  step); a `note` button opens the note form. After a press, an add, a delete, a reorder, or an
+  edit that ends the step (a finish, failure or skip, or a detail that makes it a decided wait) the
+  item is fetched again, since effects (or a wait they start) may have changed it.
 
 The web app uses the same routes with session auth, under
 `/api/workspaces/<slug>/projects/<id>/issues/<item id>/steps/` (`set-path/`, `reorder/`,

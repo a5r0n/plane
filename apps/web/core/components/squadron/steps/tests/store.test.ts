@@ -152,6 +152,25 @@ describe("StepsStore", () => {
     expect(onItemChanged).toHaveBeenCalledWith(ref);
   });
 
+  it("refetches the item when a detail edit ends the step, not when it leaves it as it was", async () => {
+    const a = step();
+    const update = vi.fn();
+    const onItemChanged = vi.fn();
+    const store = new StepsStore(api({ list: vi.fn().mockResolvedValue([a]), update }), undefined, onItemChanged);
+    await store.fetch(ref);
+    update.mockResolvedValueOnce({ ...a, detail: "notes" });
+    await store.update(ref, a.id, { detail: "notes" });
+    await Promise.resolve();
+    expect(onItemChanged).not.toHaveBeenCalled();
+    update.mockResolvedValueOnce({ ...a, detail: "wait: children", status: "done" });
+    await store.update(ref, a.id, { detail: "wait: children" });
+    await vi.waitFor(() => expect(onItemChanged).toHaveBeenCalledWith(ref));
+    update.mockResolvedValueOnce({ ...a, detail: "wait: children, again", status: "done" });
+    await store.update(ref, a.id, { detail: "wait: children, again" });
+    await Promise.resolve();
+    expect(onItemChanged).toHaveBeenCalledTimes(1);
+  });
+
   it("inserts a new step at its position", async () => {
     const [a, b] = [step(), step()];
     const added = step({ title: "middle" });

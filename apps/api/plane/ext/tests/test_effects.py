@@ -622,6 +622,27 @@ def test_comment_posts_only_the_finishing_note(client, item, before, django_capt
 
 
 @pytest.mark.django_db
+def test_the_same_note_sent_again_is_posted_again(
+    client, item, create_user, agent, people, django_capture_on_commit_callbacks
+):
+    step = approval_path(client, item, create_user, agent)[1]
+    with django_capture_on_commit_callbacks(execute=True):
+        press(client, item, step, action="Request changes", note="Split it")
+    client.patch(steps_url(item, f"{step.id}/"), {"status": "pending"}, format="json")
+    with django_capture_on_commit_callbacks(execute=True):
+        response = press(client, item, step, action="Request changes", note="Split it")
+    assert (response.status_code, response.data["status"]) == (200, "failed")
+    assert IssueComment.objects.filter(issue=item).count() == 2
+    # set-path resends the old note, so it isn't the finisher's
+    set_path(client, item, [{"title": "Last", "status": "failed", "note": "old", "detail": "on done: comment"}])
+    last = path(item)[0]
+    client.patch(steps_url(item, f"{last.id}/"), {"status": "pending"}, format="json")
+    with django_capture_on_commit_callbacks(execute=True):
+        set_path(client, item, [{"id": str(last.id), "title": "Last", "status": "done", "note": "old"}])
+    assert IssueComment.objects.filter(issue=item).count() == 2
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     "first", [{"status": "done"}, {"status": "skipped"}, {"status": "failed", "note": "changes asked"}]
 )
