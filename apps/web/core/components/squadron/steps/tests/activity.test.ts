@@ -66,14 +66,65 @@ describe("describeStepActivity", () => {
       provenance: provenance as never,
     });
 
-    it("marks an agent's write and names its session", () => {
+    it("names an agent's session, with no mark of its own", () => {
       expect(describeStepActivity(finish("done", { channel: "api", session: "S", agent: "pilot" }, "green"))).toEqual({
         text: "finished",
         title: "Build",
         note: "green",
-        byAgent: true,
         session: "S",
       });
+    });
+
+    it("names the session on every kind of row an agent writes", () => {
+      const pilot = { channel: "api", session: "S", agent: "pilot" } as never;
+      const step = json({ title: "Build", status: "pending" });
+      expect(describeStepActivity({ verb: "created", new_value: step, provenance: pilot })).toEqual({
+        text: "added step",
+        title: "Build",
+        session: "S",
+      });
+      expect(
+        describeStepActivity({
+          verb: "updated",
+          old_value: json({ title: "Build", status: "pending", not_before: "2026-11-30T00:00:00Z" }),
+          new_value: step,
+          provenance: pilot,
+        })
+      ).toEqual({ text: "started now", title: "Build", session: "S" });
+      expect(
+        describeStepActivity({
+          verb: "updated",
+          old_value: "[]",
+          new_value: "[]",
+          comment: "reordered",
+          provenance: pilot,
+        })
+      ).toEqual({ text: "reordered the path", session: "S" });
+    });
+
+    it("quotes a press's note only when the press wrote it", () => {
+      const press = {
+        verb: "updated",
+        old_value: json({ title: "Design", status: "pending", note: "redo the layout" }),
+        new_value: json({ title: "Design", status: "done", note: "redo the layout" }),
+        provenance: { channel: "app", session: null, agent: "button:Approve" } as never,
+      };
+      expect(describeStepActivity(press)).toEqual({
+        text: "pressed",
+        title: "Design",
+        note: undefined,
+        label: "Approve",
+      });
+    });
+
+    it("leaves out a note an earlier outcome left behind", () => {
+      expect(
+        describeStepActivity({
+          verb: "updated",
+          old_value: json({ title: "Build", status: "failed", note: "lint red" }),
+          new_value: json({ title: "Build", status: "done", note: "lint red" }),
+        })
+      ).toEqual({ text: "finished", title: "Build", note: undefined });
     });
 
     it("reads a press as the button's label, with the note quoted", () => {

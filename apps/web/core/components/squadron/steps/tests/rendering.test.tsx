@@ -72,7 +72,7 @@ const text = (id: string) =>
 describe("a step row reads its cause", () => {
   it("an agent's finish, with its note and session", () => {
     finish("r", { channel: "api", session: "S", agent: "pilot" }, "green");
-    expect(text("r")).toMatch(/^USER \(agent\) finished Build · green · S /);
+    expect(text("r")).toMatch(/^USER finished Build · green · S /);
   });
 
   it("a press, with the note quoted", () => {

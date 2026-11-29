@@ -24,7 +24,7 @@ export const IssueStepActivity = observer(function IssueStepActivity({ activityI
   } = useIssueDetail();
   const activity = getActivityById(activityId);
   if (!activity) return null;
-  const { text, title, note, label, byAgent, session, byWait } = describeStepActivity(activity);
+  const { text, title, note, label, session, byWait } = describeStepActivity(activity);
   return (
     <IssueActivityBlockComponent
       icon={<ListChecks size={14} className="text-secondary" aria-hidden="true" />}
@@ -32,7 +32,6 @@ export const IssueStepActivity = observer(function IssueStepActivity({ activityI
       ends={ends}
     >
       <>
-        {byAgent && <span className="text-tertiary">(agent) </span>}
         <span>{text} </span>
         {label && (
           <>
