@@ -112,5 +112,5 @@ def tally(checks):
 
 def line(result, failed):
     if result == FAILED_VERDICT:
-        return "CI failed: " + ", ".join(failed)
+        return "CI failed: " + ", ".join(dict.fromkeys(failed))
     return f"CI {result}"

@@ -53,10 +53,12 @@ const SHOWN = 3;
 /** ": 6 passed, 9 failed (A, B, C +6)"; a row from before counts were stored lists every name. */
 const counts = (value: TValue) => {
   const failed = value.failed ?? [];
-  if (typeof value.passed !== "number") return failed.length ? `: ${failed.join(", ")}` : undefined;
+  // a name red in several runs is listed once; the count stays per check
+  const unique = [...new Set(failed)];
+  if (typeof value.passed !== "number") return failed.length ? `: ${unique.join(", ")}` : undefined;
   if (!failed.length) return value.passed ? `: ${value.passed} passed` : undefined;
-  const more = failed.length > SHOWN ? ` +${failed.length - SHOWN}` : "";
-  const names = `${failed.slice(0, SHOWN).join(", ")}${more}`;
+  const more = unique.length > SHOWN ? ` +${unique.length - SHOWN}` : "";
+  const names = `${unique.slice(0, SHOWN).join(", ")}${more}`;
   return `: ${value.passed} passed, ${failed.length} failed (${names})`;
 };
 

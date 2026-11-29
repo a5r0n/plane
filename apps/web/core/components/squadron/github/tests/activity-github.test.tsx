@@ -75,6 +75,14 @@ describe("shown verbs", () => {
     expect(text("ci", { verdict: "passed", failed: [], passed: 15 })).toBe("CI passed on #32 at aaaaaaa: 15 passed");
   });
 
+  it("ci: lists a name red in several runs once, and counts each check", () => {
+    const failed = ["build", "build", "build", "lint"];
+    expect(text("ci", { verdict: "failed", failed, passed: 0 })).toBe(
+      "CI failed on #32 at aaaaaaa: 0 passed, 4 failed (build, lint)"
+    );
+    expect(text("ci", { verdict: "failed", failed })).toBe("CI failed on #32 at aaaaaaa: build, lint");
+  });
+
   it("links the PR in a new tab", () => {
     rows.l = row("reopened", {});
     const { container } = render(<IssueGithubActivity activityId="l" ends={undefined} />);

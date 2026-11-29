@@ -537,6 +537,16 @@ def test_skipped_jobs_count_as_neither(env, linked, scheduled):
 
 
 @pytest.mark.django_db
+def test_a_name_red_in_several_runs_reads_once(env, linked, scheduled):
+    ci_run(("build", "failure"), ("lint", "failure"), conclusion="failure", name="Web")
+    ci_run(("build", "failure"), conclusion="failure", run_id=2, name="API")
+    settle(linked)
+    [row] = rows(linked, verb="ci")
+    assert json.loads(row.new_value)["failed"] == ["build", "build", "lint"]
+    assert row.comment == "CI failed: build, lint"
+
+
+@pytest.mark.django_db
 def test_jobs_named_alike_in_different_workflows_count_apart(env, linked, scheduled):
     ci_run(("build", "success"), name="Web")
     ci_run(("build", "success"), run_id=2, name="API")

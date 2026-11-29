@@ -431,7 +431,7 @@ queues anything else for celery with 202. Its body cap is 25 MB (GitHub's own li
   `checks` rows; a head sha finds its PR through the run's `pull_requests`, the heads seen in
   pull_request events (kept in Redis for a day) or earlier rows. Once nothing is pending and 30 s
   have passed since the last completion (or since the PR was marked ready), one `ci` row says
-  `passed`, `failed` (with the red job and context names) or `didn't run`, with `passed`: the
+  `passed`, `failed` (with the red job and context names, one per red check; the row's text and wait notes show each name once) or `didn't run`, with `passed`: the
   number of green checks, at the same latest attempts. Checks count apart: a job within its run,
   a run with no green job of its own, a status by context, so same-named jobs in two workflows
   are two checks. A new row is written only when the verdict or the failed names change, so

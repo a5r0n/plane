@@ -84,7 +84,8 @@ def _value(row):
 
 def _text(value):
     if isinstance(value, list):
-        return ", ".join(str(v) for v in value)
+        # a name repeated across runs reads once
+        return ", ".join(dict.fromkeys(str(v) for v in value))
     return "" if value is None else str(value)
 
 
