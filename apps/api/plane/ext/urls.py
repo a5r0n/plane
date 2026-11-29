@@ -8,6 +8,7 @@ from plane.ext.activity import ActivityDetailAPIEndpoint, ActivityListAPIEndpoin
 from plane.ext.epics.urls import epic_patterns
 from plane.ext.feed import WorkspaceActivityFeedEndpoint
 from plane.ext.github.views import webhook as github_webhook
+from plane.ext.history import HistoryEndpoint
 from plane.ext.pages import ProjectPageAPIEndpoint
 from plane.ext.properties import (
     ItemCustomFieldsEndpoint,
@@ -72,6 +73,7 @@ def step_patterns():
 
 urlpatterns = [
     path("github/webhook/", github_webhook, name="squadron-github-webhook"),
+    path(SESSION_PROJECT + "issues/<uuid:issue_id>/history/", HistoryEndpoint.as_view(), name="squadron-history"),
     *(
         path(
             PROJECT + tail,
