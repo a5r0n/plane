@@ -5,7 +5,16 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { currentStep, fromLocalInput, moveStep, stepTone, summarize, toLocalInput } from "../helpers";
+import {
+  currentStep,
+  drivingLines,
+  fromLocalInput,
+  moveStep,
+  roleLabel,
+  stepTone,
+  summarize,
+  toLocalInput,
+} from "../helpers";
 import { FUTURE, PAST, step } from "./fixtures";
 
 describe("currentStep", () => {
@@ -56,5 +65,30 @@ describe("datetime-local round trip", () => {
     const iso = "2026-11-08T10:30:00.000Z";
     expect(fromLocalInput(toLocalInput(iso))).toBe(iso);
     expect(fromLocalInput("")).toBeNull();
+  });
+});
+
+describe("template previews", () => {
+  it("names a role actor and leaves member ids and nobody to the caller", () => {
+    expect(roleLabel("pilot")).toBe("Pilot");
+    expect(roleLabel("owner")).toBe("Owner");
+    expect(roleLabel("8a1b-member-id")).toBeUndefined();
+    expect(roleLabel(null)).toBeUndefined();
+  });
+
+  it("keeps the lines the server acts on and drops prose", () => {
+    const detail = [
+      "Check the plan.",
+      "  actions: Approve=done, Request changes=failed+note",
+      "on done: state=Done",
+      "On failed: shout",
+      "Wait: children",
+      "Actions: not parsed",
+    ].join("\n");
+    expect(drivingLines(detail)).toEqual([
+      "actions: Approve=done, Request changes=failed+note",
+      "on done: state=Done",
+      "Wait: children",
+    ]);
   });
 });

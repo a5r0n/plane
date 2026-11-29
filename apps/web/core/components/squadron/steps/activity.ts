@@ -24,6 +24,7 @@ export const describeStepActivity = (row: TRow): { text: string; title?: string;
   const next = parse(row.new_value);
   if (Array.isArray(old) || Array.isArray(next)) {
     if (row.comment?.startsWith("reordered")) return { text: "reordered the path" };
+    if (row.comment?.startsWith("applied template ")) return { text: row.comment };
     return { text: `replaced the path (${Array.isArray(next) ? next.length : 0} steps)` };
   }
   if (row.verb === "created" && next) return { text: "added step", title: next.title };

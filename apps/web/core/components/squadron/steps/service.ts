@@ -8,7 +8,7 @@ import { API_BASE_URL } from "@plane/constants";
 // services
 import { APIService } from "@/services/api.service";
 // local imports
-import type { TStep, TStepInput } from "./types";
+import type { TStep, TStepInput, TStepTemplate } from "./types";
 
 export type TStepsApi = {
   list(slug: string, projectId: string, issueId: string): Promise<TStep[]>;
@@ -16,6 +16,8 @@ export type TStepsApi = {
   update(slug: string, projectId: string, issueId: string, stepId: string, data: TStepInput): Promise<TStep>;
   remove(slug: string, projectId: string, issueId: string, stepId: string): Promise<void>;
   reorder(slug: string, projectId: string, issueId: string, stepIds: string[]): Promise<TStep[]>;
+  templates(slug: string, projectId: string): Promise<TStepTemplate[]>;
+  applyTemplate(slug: string, projectId: string, issueId: string, templateId: string): Promise<TStep[]>;
 };
 
 // Session routes from plane/ext (the v1 ones take an API key).
@@ -54,5 +56,15 @@ export class StepsService extends APIService implements TStepsApi {
 
   reorder(slug: string, projectId: string, issueId: string, stepIds: string[]) {
     return this.unwrap<TStep[]>(this.post(this.url(slug, projectId, issueId, "reorder/"), { step_ids: stepIds }));
+  }
+
+  templates(slug: string, projectId: string) {
+    return this.unwrap<TStepTemplate[]>(this.get(`/api/workspaces/${slug}/projects/${projectId}/step-templates/`));
+  }
+
+  applyTemplate(slug: string, projectId: string, issueId: string, templateId: string) {
+    return this.unwrap<TStep[]>(
+      this.post(this.url(slug, projectId, issueId, "apply-template/"), { template: templateId })
+    );
   }
 }
