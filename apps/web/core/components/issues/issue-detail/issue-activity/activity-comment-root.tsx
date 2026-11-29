@@ -4,6 +4,7 @@
  * See the LICENSE file for details.
  */
 
+import { Fragment } from "react";
 import { observer } from "mobx-react";
 // plane imports
 import type { E_SORT_ORDER, TActivityFilters, EActivityFilterType } from "@plane/constants";
@@ -11,6 +12,8 @@ import { BASE_ACTIVITY_FILTER_TYPES, filterActivityOnSelectedFilters } from "@pl
 import type { TCommentsOperations } from "@plane/types";
 // components
 import { CommentCard } from "@/components/comments/card/root";
+import { nestEffects } from "@/components/squadron/steps/nest"; // squadron
+import { NestedActivity } from "@/components/squadron/steps/nested-context"; // squadron
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 // local imports
@@ -43,7 +46,7 @@ export const IssueActivityCommentRoot = observer(function IssueActivityCommentRo
   } = props;
   // store hooks
   const {
-    activity: { getActivityAndCommentsByIssueId },
+    activity: { getActivityAndCommentsByIssueId, getActivityById },
     comment: { getCommentById },
   } = useIssueDetail();
   // derived values
@@ -53,7 +56,15 @@ export const IssueActivityCommentRoot = observer(function IssueActivityCommentRo
 
   if (activityAndComments.length <= 0) return null;
 
-  const filteredActivityAndComments = filterActivityOnSelectedFilters(activityAndComments, selectedFilters);
+  const filtered = filterActivityOnSelectedFilters(activityAndComments, selectedFilters);
+  // squadron: effect rows render under the step row that caused them
+  const { children, nested } = nestEffects(
+    filtered.flatMap((row) => {
+      const activity = row.activity_type === "COMMENT" ? undefined : getActivityById(row.id);
+      return activity ? [activity] : [];
+    })
+  );
+  const filteredActivityAndComments = filtered.filter((row) => !nested.has(row.id));
 
   return (
     <div>
@@ -74,11 +85,17 @@ export const IssueActivityCommentRoot = observer(function IssueActivityCommentRo
             enableReplies
           />
         ) : BASE_ACTIVITY_FILTER_TYPES.includes(activityComment.activity_type as EActivityFilterType) ? (
-          <IssueActivityItem
-            key={activityComment.id}
-            activityId={activityComment.id}
-            ends={index === 0 ? "top" : index === filteredActivityAndComments.length - 1 ? "bottom" : undefined}
-          />
+          <Fragment key={activityComment.id}>
+            <IssueActivityItem
+              activityId={activityComment.id}
+              ends={index === 0 ? "top" : index === filteredActivityAndComments.length - 1 ? "bottom" : undefined}
+            />
+            <NestedActivity.Provider value>
+              {(children[activityComment.id] ?? []).map((id) => (
+                <IssueActivityItem key={id} activityId={id} ends={undefined} />
+              ))}
+            </NestedActivity.Provider>
+          </Fragment>
         ) : null;
       })}
     </div>

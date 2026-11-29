@@ -15,6 +15,7 @@ type TValue = {
   has_body?: boolean;
   verdict?: string;
   failed?: string[];
+  passed?: number;
 };
 
 export type TGithubActivity = {
@@ -47,6 +48,18 @@ const parse = (value?: string | null): TValue | null => {
   }
 };
 
+const SHOWN = 3;
+
+/** ": 6 passed, 9 failed (A, B, C +6)"; a row from before counts were stored lists every name. */
+const counts = (value: TValue) => {
+  const failed = value.failed ?? [];
+  if (typeof value.passed !== "number") return failed.length ? `: ${failed.join(", ")}` : undefined;
+  if (!failed.length) return value.passed ? `: ${value.passed} passed` : undefined;
+  const more = failed.length > SHOWN ? ` +${failed.length - SHOWN}` : "";
+  const names = `${failed.slice(0, SHOWN).join(", ")}${more}`;
+  return `: ${value.passed} passed, ${failed.length} failed (${names})`;
+};
+
 const short = (sha?: string | null) => (sha && SHA.test(sha) ? sha.slice(0, 7) : undefined);
 
 const link = (url?: string) => {
@@ -76,12 +89,11 @@ export const describeGithubActivity = (row: TRow): TGithubActivity | null => {
     case "ci": {
       const sha = short(value.head_sha);
       const at = sha ? "at" : undefined;
-      if (value.verdict === "passed") return { who: "CI", action: "passed on", pr, suffix: at, sha };
+      if (value.verdict === "passed")
+        return { who: "CI", action: "passed on", pr, suffix: at, sha, tail: counts(value) };
       if (value.verdict === "didn't run") return { who: "CI", action: "didn't run on", pr, suffix: at, sha };
-      if (value.verdict === "failed") {
-        const names = (value.failed ?? []).join(", ");
-        return { who: "CI", action: "failed on", pr, suffix: at, sha, tail: names ? `: ${names}` : undefined };
-      }
+      if (value.verdict === "failed")
+        return { who: "CI", action: "failed on", pr, suffix: at, sha, tail: counts(value) };
       return null;
     }
     default:

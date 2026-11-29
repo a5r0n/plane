@@ -44,7 +44,8 @@ export type TIssueActivity = {
     extra: {
       username?: string;
     };
-  };
+  }; // squadron: how the row was made, on the item history route
+  provenance?: { channel: "api" | "app"; session: string | null; agent: string | null } | null;
 };
 
 export type TIssueActivityMap = {

@@ -4,13 +4,15 @@
  * See the LICENSE file for details.
  */
 
+import { useContext } from "react";
 import type { ReactNode } from "react";
-import { Network } from "lucide-react";
+import { CornerDownRight, Network } from "lucide-react";
 // plane imports
 import { Tooltip } from "@plane/propel/tooltip";
 import { renderFormattedTime, renderFormattedDate, calculateTimeAgo } from "@plane/utils";
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { usePlatformOS } from "@/hooks/use-platform-os";
+import { NestedActivity } from "@/components/squadron/steps/nested-context"; // squadron
 // local imports
 import { IssueUser } from "../";
 import { IssueCreatorDisplay } from "./issue-creator";
@@ -32,7 +34,17 @@ export function IssueActivityBlockComponent(props: TIssueActivityBlockComponent)
 
   const activity = getActivityById(activityId);
   const { isMobile } = usePlatformOS();
+  const nested = useContext(NestedActivity); // squadron
   if (!activity) return <></>;
+  // squadron: an effect under its step reads as an indented line, without tile, actor or time
+  if (nested)
+    return (
+      <div className="relative flex items-center gap-2 py-1.5 pl-7 text-caption-sm-regular">
+        <div className="absolute top-0 bottom-0 left-[13px] w-px bg-layer-3" aria-hidden />
+        <CornerDownRight className="h-3 w-3 flex-shrink-0 text-tertiary" aria-hidden />
+        <div className="w-full truncate text-secondary">{children}</div>
+      </div>
+    );
   return (
     <div
       className={`relative flex items-center gap-3 text-caption-sm-regular ${

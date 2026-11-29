@@ -6,6 +6,9 @@
 
 export type TStepStatus = "pending" | "done" | "failed" | "skipped";
 
+/** How an activity row was made (the history route's `provenance`; never the token). */
+export type TProvenance = { channel: "api" | "app"; session: string | null; agent: string | null };
+
 // A button on a step: pressing it finishes the step with outcome; note asks for one first.
 export type TStepAction = { label: string; outcome: "done" | "failed"; note: boolean };
 
