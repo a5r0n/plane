@@ -25,6 +25,8 @@ const storeWith = (steps: ReturnType<typeof step>[]) =>
     update: vi.fn(),
     remove: vi.fn(),
     reorder: vi.fn(),
+    templates: vi.fn().mockResolvedValue([]),
+    applyTemplate: vi.fn(),
   });
 
 beforeEach(() => {

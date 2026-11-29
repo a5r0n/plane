@@ -43,6 +43,22 @@ class WorkItemStep(ProjectBaseModel):
         indexes = [models.Index(fields=["issue", "sort_order"], name="squadron_ext_step_issue_order")]
 
 
+class StepTemplate(ProjectBaseModel):
+    """A named, ordered list of steps a work item's path can copy; applying never links back."""
+
+    # role names a template step's actor may hold instead of a member id
+    ROLES = ("owner", "pilot", "wingman")
+
+    name = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default="")
+    steps = models.JSONField(default=list)  # [{"title", "detail", "actor"}], actor a member id, a role or null
+
+    class Meta:
+        db_table = "squadron_ext_step_templates"
+        ordering = ("name", "created_at")
+        constraints = [models.UniqueConstraint(fields=["project", "name"], name="squadron_ext_template_project_name")]
+
+
 class CustomProperty(ProjectBaseModel):
     """A typed property defined on a project; values live in CustomValue (see FORK.md, Custom properties)."""
 

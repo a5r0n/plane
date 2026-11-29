@@ -8,7 +8,7 @@ import { action, makeObservable, observable, runInAction } from "mobx";
 // local imports
 import { summarize } from "./helpers";
 import type { TStepsApi } from "./service";
-import type { TStep, TStepAction, TStepInput, TStepSummary } from "./types";
+import type { TStep, TStepAction, TStepInput, TStepSummary, TStepTemplate } from "./types";
 
 type TRef = { slug: string; projectId: string; issueId: string };
 // Statuses that end a step, so effects may run or the next step (maybe a decided wait) becomes current.
@@ -19,6 +19,7 @@ export class StepsStore {
   stepsByIssue: Record<string, TStep[]> = {};
   // Items whose panel has an editor open for a new step (from "Add steps").
   adding: Record<string, boolean> = {};
+  templatesByProject: Record<string, TStepTemplate[]> = {};
 
   constructor(
     private api: TStepsApi,
@@ -29,6 +30,7 @@ export class StepsStore {
     makeObservable(this, {
       stepsByIssue: observable,
       adding: observable,
+      templatesByProject: observable,
       setAdding: action,
       fetch: action,
       add: action,
@@ -36,6 +38,8 @@ export class StepsStore {
       press: action,
       remove: action,
       reorder: action,
+      fetchTemplates: action,
+      applyTemplate: action,
     });
   }
 
@@ -134,5 +138,23 @@ export class StepsStore {
     );
     this.set(issueId, saved);
     this.itemChanged({ slug, projectId, issueId });
+  };
+
+  templates = (projectId: string): TStepTemplate[] | undefined => this.templatesByProject[projectId];
+
+  fetchTemplates = async (slug: string, projectId: string) => {
+    const templates = await this.api.templates(slug, projectId);
+    runInAction(() => {
+      this.templatesByProject[projectId] = templates;
+    });
+    return templates;
+  };
+
+  // Appended at the end of the path; the server answers with the whole path.
+  applyTemplate = async ({ slug, projectId, issueId }: TRef, templateId: string) => {
+    const steps = await this.api.applyTemplate(slug, projectId, issueId, templateId);
+    this.set(issueId, steps);
+    this.itemChanged({ slug, projectId, issueId });
+    return steps;
   };
 }

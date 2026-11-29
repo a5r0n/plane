@@ -189,7 +189,7 @@ before is ignored on its own; the step's other lines still count.
   outside the project or a guest.
 - Effects may finish waits whose effects run too, up to `max_hops` (5) deep: the provenance header
   carries `hop`, and a finish at the cap runs no effects.
-- Defaults: `effects/defaults.json` (`people`, `hold`, `max_hops`, and the `person` lines), its
+- Defaults: `effects/defaults.json` (`people`, `roles`, `hold`, `max_hops`, and the `person` lines), its
   top-level keys overridden by the JSON file at `SQUADRON_STEP_EFFECTS`. A step whose actor is in
   `people` gets the `person` lines under its own (a line of its own wins). `people` is empty by
   default, so the defaults do nothing until configured. A bad override file is logged and ignored.
@@ -216,9 +216,35 @@ Web (`apps/web/core/components/squadron/steps/`):
 - Phone widths: a bottom "Your turn" bar for the viewer's step, and row menus open a bottom sheet
   with Move up / Move down instead of drag.
 - List and board: a `Steps` display property (on by default) shows "n/m · current title" + actor.
-- Activity: `field` `step` rows read as "added step X", "marked failed X", "reordered the path".
+- Activity: `field` `step` rows read as "added step X", "marked failed X", "reordered the path",
+  "applied template 'X' (n steps)".
 - Unit tests: `pnpm --filter=web test` (vitest, `apps/web/vitest.config.ts`); the `Web tests`
   check runs them.
+
+## Step templates
+
+A project keeps named step lists (`plane/ext/templates.py`, table `squadron_ext_step_templates`):
+`name` (unique in the project), `description` and `steps`, a non-empty list of
+`{title, detail, actor}`. Any project member may write them.
+
+- `actor` is a member id, `null`, or a role: `owner` (the project lead), `pilot` or `wingman` (the
+  `roles` key of the `SQUADRON_STEP_EFFECTS` file, `{"pilot": <user id>, "wingman": <user id>}`).
+- Each step is checked like a new step on write (member, waits, buttons and effects; a role
+  passes as the actor) and again when applied, since a state or member may be gone by then.
+- v1 routes, API key, under `workspaces/<slug>/projects/<id>/`: `step-templates/` (GET, POST) and
+  `step-templates/<template id>/` (GET, PATCH, DELETE, a hard delete).
+- `work-items/<item id>/steps/apply-template/` (and `issues/`): POST `{"template": <id>,
+"position"?}` copies the steps into the path as ordinary `pending` steps at `position` (default
+  the end) and answers with the path. Roles resolve then; an unset role gets 400 naming it. The
+  copies never point back: editing them leaves the template alone. One `step` activity row with
+  the whole path and the comment `applied template 'X' (n steps)`; waits and effects then work as
+  on any step.
+- Session twins under `/api/workspaces/<slug>/projects/<id>/` (`step-templates/`,
+  `issues/<item id>/steps/apply-template/`).
+- Web: "Apply template" beside "Add steps" on an item without steps and under the path in the
+  panel, hidden while the project has none. It opens a picker previewing each step's title, actor
+  and the lines that drive it, and applies to the end of the path. No editor: templates are
+  written through the API.
 
 ## Custom properties
 

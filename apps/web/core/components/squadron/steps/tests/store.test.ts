@@ -17,6 +17,8 @@ const api = (over: Partial<TStepsApi> = {}): TStepsApi => ({
   update: vi.fn(),
   remove: vi.fn(),
   reorder: vi.fn(),
+  templates: vi.fn(),
+  applyTemplate: vi.fn(),
   ...over,
 });
 
@@ -191,5 +193,36 @@ describe("StepsStore", () => {
     await store.add(ref, { title: "middle" }, 1);
     expect(create).toHaveBeenCalledWith("acme", "p1", "i1", { title: "middle", position: 1 });
     expect(store.steps("i1")?.map((s) => s.title)).toEqual([a.title, "middle", b.title]);
+  });
+
+  it("keeps a project's templates and takes the whole path back from an apply", async () => {
+    const [a, b] = [step(), step()];
+    const template = { id: "t1", name: "Ship", description: "", steps: [{ title: "b", detail: "", actor: "pilot" }] };
+    const onItemChanged = vi.fn();
+    const applyTemplate = vi.fn().mockResolvedValue([a, b]);
+    const store = new StepsStore(
+      api({ list: vi.fn().mockResolvedValue([a]), templates: vi.fn().mockResolvedValue([template]), applyTemplate }),
+      undefined,
+      onItemChanged
+    );
+    await store.fetch(ref);
+    expect(store.templates("p1")).toBeUndefined();
+    await store.fetchTemplates("acme", "p1");
+    expect(store.templates("p1")).toEqual([template]);
+    await store.applyTemplate(ref, "t1");
+    expect(applyTemplate).toHaveBeenCalledWith("acme", "p1", "i1", "t1");
+    expect(store.steps("i1")?.map((s) => s.id)).toEqual([a.id, b.id]);
+    await Promise.resolve();
+    expect(onItemChanged).toHaveBeenCalledWith(ref);
+  });
+
+  it("leaves the path alone when an apply is refused", async () => {
+    const a = step();
+    const store = new StepsStore(
+      api({ list: vi.fn().mockResolvedValue([a]), applyTemplate: vi.fn().mockRejectedValue({ error: "no" }) })
+    );
+    await store.fetch(ref);
+    await expect(store.applyTemplate(ref, "t1")).rejects.toEqual({ error: "no" });
+    expect(store.steps("i1")).toEqual([a]);
   });
 });
