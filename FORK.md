@@ -557,8 +557,10 @@ in the file.
 `.github/workflows/squadron-tests.yml` runs the full Django suite from `docker-compose-test.yml` on
 every non-draft PR to `squadron`, as the `Backend tests` check. No test is skipped.
 
-The default `API_KEY_RATE_LIMIT` (`60/minute`) fails these tests at `v1.4.3` with a 429, so the
-workflow raises it in the env file it generates:
+`docker-compose-test.yml` sets `API_KEY_RATE_LIMIT` to `100000/minute` under the `api-tests`
+service's `environment:`, which overrides the value from `apps/api/.env`, so local runs and CI get
+the same limit and `.env` needs no edit. The default (`60/minute`) fails these tests at `v1.4.3`
+with a 429:
 
 - `plane/tests/contract/api/test_projects.py::TestProjectListCreateAPIEndpoint::test_list_relational_order_by_injection_does_not_500`
 - `plane/tests/contract/api/test_projects_lite.py::TestProjectsLite::test_returns_paginated_results`
@@ -567,8 +569,8 @@ workflow raises it in the env file it generates:
 - `plane/tests/contract/api/test_projects_lite.py::TestProjectsLite::test_include_archived_returns_all`
 
 Every `api_key_client` test uses the same token, so they share one throttle bucket in Redis, and
-which tests go over depends on how fast the run is. A local run with the default limit can fail
-others. Set the same value in `apps/api/.env` to match CI.
+which tests go over depends on how fast the run is. A run under the default limit (outside this
+compose file) can fail others.
 
 ## E2E
 
