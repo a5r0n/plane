@@ -116,7 +116,8 @@ item is in a `completed` or `cancelled` state or deleted; `failed` doesn't close
 and in the web app) and on every path write that could close one (add, reorder, set-path,
 apply-template). A step waits on the step before it and on its blocks' targets; a whole-item waiter
 end counts as its first step, a whole-item target end as its last, and an item with no path is one
-node.
+node. Only open blocks count. Loop checks in a workspace run one at a time, so two concurrent creates
+can't both close a loop.
 
 **Deleting steps.** A step that ends an open block can't be deleted (DELETE or set-path leaving it
 out): 409 naming the blocks. A step that ends only closed blocks is deleted with them, and the

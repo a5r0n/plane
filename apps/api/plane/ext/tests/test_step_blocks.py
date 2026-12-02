@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from django.db import connection
 from django.utils import timezone
 from rest_framework import status
 
@@ -442,6 +443,30 @@ class TestLoops:
         order = [str(pair.a2.id), str(pair.a1.id), str(pair.a3.id)]
         assert client.post(base(pair.a) + "steps/reorder/", {"step_ids": order}, format="json").status_code == 200
         assert client.post(base(pair.a) + "steps/", {"title": "a4"}, format="json").status_code == 201
+
+    @pytest.mark.parametrize("closed", ["Done", "Cancelled"])
+    def test_a_whole_block_on_a_closed_item_is_no_loop(self, client, pair, closed):
+        link(client, pair.a, pair.b)
+        move(pair.b, closed)
+        assert link(client, pair.b, pair.a, pair.b1, pair.a1).status_code == status.HTTP_201_CREATED
+
+    @pytest.mark.parametrize("write", ["step block", "whole block", "reorder"])
+    def test_a_loop_check_holds_the_workspace_lock_until_commit(self, client, pair, write):
+        if write == "step block":
+            response = link(client, pair.a, pair.b, pair.a2, pair.b1)
+        elif write == "whole block":
+            response = link(client, pair.a, pair.b)
+        else:
+            order = [str(pair.a2.id), str(pair.a1.id), str(pair.a3.id)]
+            response = client.post(base(pair.a) + "steps/reorder/", {"step_ids": order}, format="json")
+        assert response.status_code < 300, response.content
+        with connection.cursor() as cursor:  # the test's transaction is still open, as a request's is
+            cursor.execute(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = %s"
+                " AND objid::int = hashtext(%s) AND pid = pg_backend_pid()",
+                [blocks.LOOP_LOCK, str(pair.a.workspace_id)],
+            )
+            assert cursor.fetchone()[0] == 1
 
 
 # deleting steps that end blocks

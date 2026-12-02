@@ -237,10 +237,11 @@ class WorkItemRelationListCreateEndpoint(StepEndsMixin, IssueRelationListCreateA
     def post(self, request, slug, project_id, issue_id):
         if _has_ends(request.data):
             return self.create_with_ends(request, slug, project_id, issue_id)
-        loop = _whole_loop(issue_id, request.data.get("relation_type"), request.data.get("issues") or [])
-        if loop:
-            return _error(loop)
-        return super().post(request, slug, project_id, issue_id)
+        with transaction.atomic():
+            loop = _whole_loop(issue_id, request.data.get("relation_type"), request.data.get("issues") or [])
+            if loop:
+                return _error(loop)
+            return super().post(request, slug, project_id, issue_id)
 
 
 class WorkItemRelationRemoveEndpoint(StepEndsMixin, IssueRelationViewSet):
@@ -355,10 +356,11 @@ class SessionRelationViewSet(StepEndsMixin, IssueRelationViewSet):
     def create(self, request, slug, project_id, issue_id):
         if _has_ends(request.data):
             return self.create_with_ends(request, slug, project_id, issue_id)
-        loop = _whole_loop(issue_id, request.data.get("relation_type"), request.data.get("issues") or [])
-        if loop:
-            return _error(loop)
-        return super().create(request, slug, project_id, issue_id)
+        with transaction.atomic():
+            loop = _whole_loop(issue_id, request.data.get("relation_type"), request.data.get("issues") or [])
+            if loop:
+                return _error(loop)
+            return super().create(request, slug, project_id, issue_id)
 
     def remove_relation(self, request, slug, project_id, issue_id):
         if _has_ends(request.data):

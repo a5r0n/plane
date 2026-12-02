@@ -7,7 +7,7 @@ current step waits, and the step reads. See FORK.md, Step blocks."""
 
 from collections import deque
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -263,9 +263,13 @@ class Graph:
         ).values_list("related_issue_id", "related_step_id"):
             out.append(self.end(related_issue, related_step, last=True))
         if first:
-            for related_issue in IssueRelation.objects.filter(
-                issue_id=issue_id, relation_type="blocked_by"
-            ).values_list("related_issue_id", flat=True):
+            for related_issue in (
+                IssueRelation.objects.filter(
+                    issue_id=issue_id, relation_type="blocked_by", related_issue__deleted_at__isnull=True
+                )
+                .exclude(related_issue__state__group__in=CLOSED_GROUPS)  # a closed target holds nothing
+                .values_list("related_issue_id", flat=True)
+            ):
                 out.append(self.end(related_issue, None, last=True))
         out += [target for waiter, target in self.extra if waiter == node]
         return out
@@ -298,8 +302,19 @@ def _loop_text(nodes):
     return "this would make a loop, each waiting on the next: " + " → ".join(names)
 
 
+LOOP_LOCK = 25701  # advisory lock namespace for loop checks
+
+
+def lock_loops(workspace_id):
+    """Until commit, make other loop checks in this workspace wait, so two writes can't each miss the other."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", [LOOP_LOCK, str(workspace_id)])
+
+
 def find_loop(waiter, step, target, related_step):
-    """An error naming the loop a new block would close, or None. Ends are items and steps (or None)."""
+    """An error naming the loop a new block would close, or None. Ends are items and steps (or None).
+    Call it inside the transaction that writes the block."""
+    lock_loops(waiter.workspace_id)
     graph = Graph()
     head = graph.end(waiter.id, step.id if step else None, last=False)
     tail = graph.end(target.id, related_step.id if related_step else None, last=True)
@@ -309,6 +324,7 @@ def find_loop(waiter, step, target, related_step):
 
 def path_loop(issue_id):
     """After a path write on `issue_id`: an error naming a loop through one of its step blocks, or None."""
+    lock_loops(Issue.all_objects.filter(pk=issue_id).values_list("workspace_id", flat=True).first())
     graph = Graph()
     for block in StepBlock.objects.filter(
         Q(issue_id=issue_id) | Q(related_issue_id=issue_id), closed_at__isnull=True
