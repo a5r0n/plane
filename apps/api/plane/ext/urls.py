@@ -18,7 +18,11 @@ from plane.ext.properties import (
     SessionPropertyListCreateEndpoint,
 )
 from plane.ext.push_views import ConfigEndpoint, SettingsEndpoint, SubscriptionEndpoint
-from plane.ext.relations import WorkItemRelationRemoveEndpoint
+from plane.ext.relations import (
+    SessionRelationViewSet,
+    WorkItemRelationListCreateEndpoint,
+    WorkItemRelationRemoveEndpoint,
+)
 from plane.ext.search import WorkItemSearchEndpoint
 from plane.ext.steps import (
     SessionStepDetailEndpoint,
@@ -89,6 +93,32 @@ def step_patterns():
     yield path(steps + "<uuid:step_id>/", SessionStepDetailEndpoint.as_view(), name="squadron-session-step")
 
 
+def relation_patterns():
+    """Relations with step ends, on v1 and the web app's routes."""
+    relations = PROJECT + "work-items/<uuid:issue_id>/relations/"
+    yield path(
+        relations,
+        WorkItemRelationListCreateEndpoint.as_view(http_method_names=["get", "post"]),
+        name="squadron-work-item-relations",
+    )
+    yield path(
+        relations + "remove/",
+        WorkItemRelationRemoveEndpoint.as_view({"post": "remove_relation"}),
+        name="squadron-work-item-relation-remove",
+    )
+    item = SESSION_PROJECT + "issues/<uuid:issue_id>/"
+    yield path(
+        item + "issue-relation/",
+        SessionRelationViewSet.as_view({"get": "list", "post": "create"}),
+        name="squadron-session-relations",
+    )
+    yield path(
+        item + "remove-relation/",
+        SessionRelationViewSet.as_view({"post": "remove_relation"}),
+        name="squadron-session-relation-remove",
+    )
+
+
 urlpatterns = [
     path("github/webhook/", github_webhook, name="squadron-github-webhook"),
     path(SESSION_PROJECT + "issues/<uuid:issue_id>/history/", HistoryEndpoint.as_view(), name="squadron-history"),
@@ -128,11 +158,7 @@ urlpatterns = [
         WorkItemSearchEndpoint.as_view(http_method_names=["get"]),
         name="squadron-issue-search",
     ),
-    path(
-        "v1/workspaces/<str:slug>/projects/<uuid:project_id>/work-items/<uuid:issue_id>/relations/remove/",
-        WorkItemRelationRemoveEndpoint.as_view({"post": "remove_relation"}),
-        name="squadron-work-item-relation-remove",
-    ),
+    *relation_patterns(),
     *step_patterns(),
     path(
         PROJECT + "properties/",

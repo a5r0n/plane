@@ -3,6 +3,7 @@
   "roles": {},
   "hold": ["On Hold"],
   "max_hops": 5,
+  "blocks": {"blocked": "Blocked", "unblocked": "In Progress"},
   "person": {
     "actions": "Approve=done, Request changes=failed+note",
     "on done": "state=In Progress assign=next",

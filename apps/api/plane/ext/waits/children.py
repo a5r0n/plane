@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-"""The `children` wait: done once the item has blockers and every one of them is closed."""
+"""The `children` wait: done once the item has blocks and every one of them is closed."""
 
 from plane.db.models import IssueRelation
 
@@ -37,8 +37,14 @@ class Children:
                 related_issue__deleted_at__isnull=True,
             ).values_list("related_issue__state__group", flat=True)
         )
-        if groups and all(group in CLOSED for group in groups):
-            return "done", f"all {len(groups)} blocking items closed"
+        from plane.ext.models import StepBlock  # imported once the apps are loaded
+
+        steps = [
+            at is not None for at in StepBlock.objects.filter(issue_id=issue_id).values_list("closed_at", flat=True)
+        ]
+        closed = [group in CLOSED for group in groups] + steps
+        if closed and all(closed):
+            return "done", f"all {len(closed)} {'blocks' if steps else 'blocking items'} closed"
         return None
 
 

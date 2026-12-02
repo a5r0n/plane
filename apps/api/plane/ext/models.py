@@ -161,3 +161,53 @@ class PushSettings(models.Model):
 
     class Meta:
         db_table = "squadron_ext_push_settings"
+
+
+class StepBlock(ProjectBaseModel):
+    """A blocked_by with at least one step end: `issue` (or its `step`) waits on `related_issue` (or its
+    `related_step`). Whole-item blocks stay in issue_relations. `closed_at` latches."""
+
+    issue = models.ForeignKey("db.Issue", on_delete=models.CASCADE, related_name="squadron_step_blocks")
+    step = models.ForeignKey(WorkItemStep, on_delete=models.CASCADE, null=True, blank=True, related_name="+")
+    related_issue = models.ForeignKey("db.Issue", on_delete=models.CASCADE, related_name="squadron_step_blocking")
+    related_step = models.ForeignKey(WorkItemStep, on_delete=models.CASCADE, null=True, blank=True, related_name="+")
+    closed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "squadron_ext_step_blocks"
+        ordering = ("created_at", "id")
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(step__isnull=False) | models.Q(related_step__isnull=False),
+                name="squadron_ext_step_block_has_step",
+            ),
+            # one block per pair of ends; a null end is the whole item
+            models.UniqueConstraint(
+                fields=["issue", "step", "related_issue", "related_step"],
+                condition=models.Q(step__isnull=False, related_step__isnull=False),
+                name="squadron_ext_step_block_both",
+            ),
+            models.UniqueConstraint(
+                fields=["issue", "related_issue", "related_step"],
+                condition=models.Q(step__isnull=True),
+                name="squadron_ext_step_block_target",
+            ),
+            models.UniqueConstraint(
+                fields=["issue", "step", "related_issue"],
+                condition=models.Q(related_step__isnull=True),
+                name="squadron_ext_step_block_waiter",
+            ),
+        ]
+        indexes = [models.Index(fields=["related_issue"], name="squadron_ext_block_related_idx")]
+
+
+class BlockHold(models.Model):
+    """Plane set this item Blocked for `block`; any state change Plane didn't make drops it."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    issue = models.OneToOneField("db.Issue", on_delete=models.CASCADE, related_name="squadron_block_hold")
+    block = models.ForeignKey(StepBlock, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "squadron_ext_block_holds"
