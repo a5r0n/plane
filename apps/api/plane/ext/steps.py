@@ -409,7 +409,7 @@ class StepDetailEndpoint(StepBase):
         held = blocks.open_ends([step.id])
         if held:
             return _error(held, status.HTTP_409_CONFLICT)
-        blocks.drop_closed([step.id], request.user.id)
+        blocks.drop_closed([step.id], request)
         old = step_data(step)
         step.delete(soft=False)  # history lives in the activity row
         record(request, issue, "deleted", f"removed step {step.title!r}", old, None, step_id=old["id"])
@@ -469,7 +469,7 @@ class StepSetPathEndpoint(StepBase):
         held = blocks.open_ends(dropped)
         if held:
             return _error(held, status.HTTP_409_CONFLICT)
-        blocks.drop_closed(dropped, request.user.id)
+        blocks.drop_closed(dropped, request)
 
         old = path_data(issue_id)
         steps = []

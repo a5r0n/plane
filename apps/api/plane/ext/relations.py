@@ -133,7 +133,7 @@ class StepEndsMixin:
             block, created = self._get_or_create(waiter, step, target, related_step, request.user)
             if created:
                 block = blocks.with_ends(StepBlock.objects.filter(pk=block.pk)).get()
-                blocks.log_pair(block, request.user.id, "updated", "added a block")
+                blocks.log_pair(block, request, "updated", "added a block")
                 block.related_issue = Issue.all_objects.select_related("state", "project").get(pk=target.id)
                 if blocks.satisfied(block):
                     blocks.close(block, request.user.id)
@@ -181,7 +181,7 @@ class StepEndsMixin:
             )
             if block is None:
                 return _error("No block between these work items with those steps", status.HTTP_404_NOT_FOUND)
-            blocks.log_pair(block, request.user.id, "deleted", "removed a block")
+            blocks.log_pair(block, request, "deleted", "removed a block")
             waiter = block.issue_id
             block.delete(soft=False)
             blocks.sync(waiter, request.user.id, self._origin(request))

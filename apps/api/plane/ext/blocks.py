@@ -16,7 +16,7 @@ from plane.ext.effects import config
 from plane.ext.effects.core import CLOSED_GROUPS, Context
 from plane.ext.effects.plugins import Assign, State, find_state
 from plane.ext.models import ActivityProvenance, BlockHold, StepBlock, WorkItemStep
-from plane.ext.provenance import current_origin
+from plane.ext.provenance import current_origin, record_provenance
 from plane.ext.waits import core as waits
 from plane.utils.exception_logger import log_exception
 
@@ -65,8 +65,8 @@ def describe(block):
 # activity
 
 
-def log(issue, actor_id, field, verb, comment, other=None):
-    """An activity row on `issue` stored as Plane's, then the waits react to it (a closed block may end one)."""
+def log(issue, actor_id, field, verb, comment, other=None, request=None):
+    """An activity row on `issue`, stored as the request's or else as Plane's; then the waits react to it."""
     value = identifier(other) if other is not None else None
     row = IssueActivity.objects.create(
         issue_id=issue.id,
@@ -82,18 +82,19 @@ def log(issue, actor_id, field, verb, comment, other=None):
         comment=comment,
         epoch=int(timezone.now().timestamp()),
     )
-    ActivityProvenance.objects.create(activity=row, channel=ActivityProvenance.Channel.API, client_agent=AGENT)
-    waits.on_activity([row])
+    if request is not None:
+        record_provenance([row], request)
+    else:
+        ActivityProvenance.objects.create(activity=row, channel=ActivityProvenance.Channel.API, client_agent=AGENT)
+        waits.on_activity([row])
     return row
 
 
-def log_pair(block, actor_id, verb, why):
-    """The same change on both items, each seeing it from its own side."""
-    rows = [
-        log(block.issue, actor_id, "blocked_by", verb, f"{why}: {describe(block)}", block.related_issue),
-        log(block.related_issue, actor_id, "blocking", verb, f"{why}: {describe(block)}", block.issue),
-    ]
-    return rows
+def log_pair(block, request, verb, why):
+    """A person's change on both items, each seeing it from its own side."""
+    text = f"{why}: {describe(block)}"
+    log(block.issue, request.user.id, "blocked_by", verb, text, block.related_issue, request)
+    log(block.related_issue, request.user.id, "blocking", verb, text, block.issue, request)
 
 
 def close(block, actor_id):
@@ -110,10 +111,13 @@ def close(block, actor_id):
     )
 
 
-def close_satisfied(issue_id, actor_id):
+def close_satisfied(issue_id, actor_id, deleted=False):
     """Close the open blocks on `issue_id` whose target end is finished; the waiters they held."""
     waiters = []
-    for block in with_ends(StepBlock.objects.filter(related_issue_id=issue_id, closed_at__isnull=True)):
+    manager = (
+        StepBlock.all_objects if deleted else StepBlock.objects
+    )  # deleting an item may soft-delete its blocks first
+    for block in with_ends(manager.filter(related_issue_id=issue_id, closed_at__isnull=True)):
         block.related_issue = Issue.all_objects.select_related("state", "project").get(pk=block.related_issue_id)
         if satisfied(block):
             close(block, actor_id)
@@ -196,15 +200,22 @@ def on_activity(rows):
         log_exception(e)
 
 
+def stale(row):
+    """True when the item has left the state this row set: it landed after a later change."""
+    if row.new_identifier is None:
+        return False
+    return not Issue.all_objects.filter(pk=row.issue_id, state_id=row.new_identifier).exists()
+
+
 def _react(rows):
     origin = current_origin() or {}
     for row in rows:
         deleted = row.field == "issue" and row.verb == "deleted"
         if row.field not in ("step", "state") and not deleted:
             continue
-        if row.field == "state" and origin.get("agent") != AGENT:  # a state Plane didn't set ends its hold
-            BlockHold.objects.filter(issue_id=row.issue_id).delete()
-        waiters = close_satisfied(row.issue_id, row.actor_id)
+        if row.field == "state" and origin.get("agent") != AGENT and not stale(row):
+            BlockHold.objects.filter(issue_id=row.issue_id).delete()  # a state Plane didn't set ends its hold
+        waiters = close_satisfied(row.issue_id, row.actor_id, deleted)
         if not deleted:
             sync(row.issue_id, row.actor_id, origin)
         for waiter in dict.fromkeys(waiters):
@@ -325,10 +336,10 @@ def open_ends(step_ids):
     return "these steps end open blocks; remove the blocks first: " + "; ".join(describe(b) for b in found)
 
 
-def drop_closed(step_ids, actor_id):
+def drop_closed(step_ids, request):
     """Delete the closed blocks these steps end, logged on both items."""
     for block in ending(step_ids).filter(closed_at__isnull=False):
-        log_pair(block, actor_id, "deleted", "removed a closed block with its step")
+        log_pair(block, request, "deleted", "removed a closed block with its step")
         block.delete(soft=False)
 
 

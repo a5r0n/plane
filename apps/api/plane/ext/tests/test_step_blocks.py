@@ -11,7 +11,10 @@ import pytest
 from django.utils import timezone
 from rest_framework import status
 
-from plane.db.models import IssueActivity, IssueAssignee, IssueRelation, State
+from rest_framework.test import APIClient
+
+from plane.db.models import IssueActivity, IssueAssignee, IssueRelation, ProjectMember, State, User, WorkspaceMember
+from plane.db.models.api import APIToken
 from plane.ext import blocks
 from plane.ext.effects import config as effects_config
 from plane.ext.models import BlockHold, StepBlock, WorkItemStep
@@ -94,15 +97,16 @@ def finish(client, issue, step, outcome="done"):
     assert response.status_code == status.HTTP_200_OK, response.content
 
 
-def activity(issue, field, new_value=None, actor=None):
+def activity(issue, field, new_value=None, actor=None, new_identifier=None, verb="updated"):
     """A row as the activity task writes it, with no provenance: a person's change."""
     row = IssueActivity.objects.create(
         issue=issue,
         project=issue.project,
         workspace=issue.workspace,
         field=field,
-        verb="updated",
+        verb=verb,
         new_value=new_value,
+        new_identifier=new_identifier,
         actor=actor,
         epoch=int(timezone.now().timestamp()),
     )
@@ -113,7 +117,7 @@ def move(issue, name, actor=None):
     """A person sets the item's state."""
     issue.state = state(issue.project, name)
     issue.save()
-    activity(issue, "state", name, actor)
+    activity(issue, "state", name, actor, new_identifier=issue.state_id)
 
 
 def reload(issue):
@@ -712,3 +716,68 @@ class TestSession:
             == status.HTTP_204_NO_CONTENT
         )
         assert not IssueRelation.objects.exists()
+
+
+@pytest.mark.contract
+@pytest.mark.django_db
+class TestLateRows:
+    def test_an_earlier_state_row_landing_late_keeps_the_hold(self, client, started):
+        """A step effect's In Progress row lands after Plane set Blocked in the same write."""
+        p = started
+        link(client, p.a, p.b, p.a2, p.b1)
+        finish(client, p.a, p.a1)
+        assert reload(p.a).state.name == "Blocked"
+
+        activity(p.a, "state", "In Progress", new_identifier=state(p.a.project, "In Progress").id)
+
+        assert BlockHold.objects.filter(issue=p.a).exists()
+        finish(client, p.b, p.b1)
+        assert reload(p.a).state.name == "In Progress"
+
+    def test_deleting_the_target_lifts_its_waiters(self, client, started):
+        p = started
+        link(client, p.a, p.b, p.a1, p.b1)
+        assert reload(p.a).state.name == "Blocked"
+
+        p.b.delete()
+        StepBlock.objects.filter(related_issue=p.b).delete()  # the cascade may run first
+        activity(p.b, "issue", verb="deleted")
+
+        assert reload(p.a).state.name == "In Progress"
+        assert StepBlock.all_objects.get().closed_at is not None
+
+
+@pytest.mark.contract
+@pytest.mark.django_db
+def test_a_persons_block_rows_carry_their_request(client, pair):
+    link(client, pair.a, pair.b, pair.a2, pair.b1)
+    row = IssueActivity.objects.get(issue=pair.a, field="blocked_by", verb="updated")
+    assert row.squadron_provenance.channel == "api"
+    assert row.squadron_provenance.api_token_id is not None
+    assert row.squadron_provenance.client_agent != blocks.AGENT
+
+
+@pytest.mark.contract
+@pytest.mark.django_db
+class TestGuest:
+    @pytest.fixture
+    def guest(self, project):
+        user = User.objects.create(email="guest@example.com", username="guest")
+        WorkspaceMember.objects.create(workspace=project.workspace, member=user, role=5)
+        ProjectMember.objects.create(project=project, member=user, role=5, is_active=True)
+        token = APIToken.objects.create(user=user, label="guest", token="token-guest").token
+        v1, app = APIClient(), APIClient()
+        v1.credentials(HTTP_X_API_KEY=token)
+        app.force_authenticate(user=user)
+        return SimpleNamespace(v1=v1, app=app)
+
+    def test_a_guest_cannot_add_or_remove_step_blocks(self, client, pair, guest):
+        body = {"relation_type": "blocked_by", "issues": [str(pair.b.id)], "step": str(pair.a2.id)}
+        assert guest.v1.post(base(pair.a) + "relations/", body, format="json").status_code == 403
+        assert guest.app.post(session_base(pair.a) + "issue-relation/", body, format="json").status_code == 403
+
+        link(client, pair.a, pair.b, pair.a2)
+        gone = {"related_issue": str(pair.b.id), "step": str(pair.a2.id)}
+        assert guest.v1.post(base(pair.a) + "relations/remove/", gone, format="json").status_code == 403
+        assert guest.app.post(session_base(pair.a) + "remove-relation/", gone, format="json").status_code == 403
+        assert StepBlock.objects.count() == 1
