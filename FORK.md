@@ -77,7 +77,8 @@ permissions (`ProjectEntityPermission`: project members and admins) with API-key
 items holds one stored relation, so removing it from either item removes it from both, and the
 activity on both items records the removal. The relation type is read from the stored relation, so
 callers send only `related_issue`. It answers 204, 400 without a valid `related_issue`, and 404 when
-the work item isn't in the project or the pair has no relation.
+the work item isn't in the project or the pair has no relation. A `blocked_by` / `blocking` can also
+name steps, stored apart from the pair's relation (Step blocks, below).
 
 The fork turns on upstream's dormant `implemented_by` / `implements` pair: an idea (or any item) is
 `implemented_by` the items that build it, and each of those `implements` it. It's stored as one
@@ -172,7 +173,8 @@ v1 routes, API key, under `workspaces/<slug>/projects/<id>/work-items/<item id>/
 - `steps/reorder/`: POST `{"step_ids": [...]}`, naming every step of the item once.
 
 DELETE and set-path remove steps for good (a hard delete, not upstream's soft delete); the
-removed step survives only in the activity row.
+removed step survives only in the activity row. A step that ends an open step block can't be
+removed (409, Step blocks below).
 
 Every write that changes something adds one `IssueActivity` row (`field` `step`; old and new values
 are the step, or the whole path for set-path and reorder, as JSON), bumps the item's `updated_at`,
@@ -646,6 +648,8 @@ API token, project), then checks cross-service flows:
   provenance the task records are covered in pytest.
 - `tests/github.test.ts`: the GitHub webhook's signature check, ping and queueing; the rows it
   writes need celery, so pytest covers them.
+- `tests/step-blocks.test.ts`: two items waiting on each other's steps: a loop refused, the waiter
+  held Blocked after its first step's effect starts it, then both run through.
 - `tests/activity-feed.test.ts`: the workspace feed: a new reader, ack then an empty wait, a step
   waking a held request, and a plain request served while more feed requests are held than there
   are workers.
