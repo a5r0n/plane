@@ -19,10 +19,10 @@ const ICONS: Record<TStepStatus, React.ReactNode> = {
   skipped: <SkipForward className="size-3.5 text-placeholder" />,
 };
 
-type Props = { step: TStep; actor?: TActor; held?: boolean; menu?: React.ReactNode };
+type Props = { step: TStep; actor?: TActor; held?: boolean; menu?: React.ReactNode; blocks?: React.ReactNode };
 
 /** One line per step; tap the title for its detail and note. */
-export function StepRow({ step, actor, held, menu }: Props) {
+export function StepRow({ step, actor, held, menu, blocks }: Props) {
   const [open, setOpen] = useState(false);
   const closed = step.status === "done" || step.status === "skipped";
   return (
@@ -46,6 +46,7 @@ export function StepRow({ step, actor, held, menu }: Props) {
         <StepActor actor={actor} />
         {menu}
       </div>
+      {blocks && <div className="pb-2 pl-6">{blocks}</div>}
       {open && (step.detail || step.note) && (
         <div className="pb-2 pl-6 text-13 whitespace-pre-wrap text-secondary">
           {step.detail}

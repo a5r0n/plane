@@ -21,6 +21,7 @@ import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { DeleteIssueModal } from "../../delete-issue-modal";
 import { RelationIssueList } from "../../relations/issue-list";
 import { useRelationOperations } from "./helper";
+import { hasStepBlocks, StepBlockRows } from "@/components/squadron/blocks/relation-rows"; // squadron
 
 type Props = {
   workspaceSlug: string;
@@ -121,7 +122,9 @@ export const RelationsCollapsibleContent = observer(function RelationsCollapsibl
     });
 
   // filter out relations with no issues
-  const filteredRelationsArray = relationsArray.filter((relation) => relation.issueIds.length > 0);
+  const filteredRelationsArray = relationsArray.filter(
+    (relation) => relation.issueIds.length > 0 || hasStepBlocks(issueId, relation.relationKey) // squadron
+  );
 
   const shouldRenderIssueDeleteModal =
     issueCrudState?.delete?.toggle &&
@@ -154,6 +157,13 @@ export const RelationsCollapsibleContent = observer(function RelationsCollapsibl
                 disabled={disabled}
                 handleIssueCrudState={handleIssueCrudState}
                 issueServiceType={issueServiceType}
+              />
+              {/* squadron */}
+              <StepBlockRows
+                workspaceSlug={workspaceSlug}
+                issueId={issueId}
+                relationKey={relation.relationKey}
+                disabled={disabled}
               />
             </Collapsible>
           </div>

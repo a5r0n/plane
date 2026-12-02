@@ -41,6 +41,7 @@ import { renderFormattedDate, generateWorkItemLink, capitalizeFirstLetter } from
 // helpers
 import { useLabel } from "@/hooks/store/use-label";
 import { usePlatformOS } from "@/hooks/use-platform-os";
+import { isBlockActivity } from "@/components/squadron/blocks/helpers"; // squadron
 // types
 
 export function IssueLink({ activity }: { activity: IIssueActivity }) {
@@ -602,6 +603,7 @@ const activityDetails: {
   },
   blocking: {
     message: (activity, showIssue) => {
+      if (isBlockActivity(activity)) return <>{activity.comment}</>; // squadron
       if (activity.old_value === "")
         return (
           <>
@@ -621,6 +623,7 @@ const activityDetails: {
   },
   blocked_by: {
     message: (activity, showIssue) => {
+      if (isBlockActivity(activity)) return <>{activity.comment}</>; // squadron
       if (activity.old_value === "")
         return (
           <>

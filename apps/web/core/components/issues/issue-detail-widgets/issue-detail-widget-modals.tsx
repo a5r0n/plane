@@ -18,6 +18,7 @@ import { IssueLinkCreateUpdateModal } from "../issue-detail/links/create-update-
 import { CreateUpdateIssueModal } from "../issue-modal/modal";
 import { useLinkOperations } from "./links/helper";
 import { useSubIssueOperations } from "./sub-issues/helper";
+import { toastNotSaved } from "@/components/squadron/blocks/helpers"; // squadron
 
 type Props = {
   workspaceSlug: string;
@@ -123,7 +124,7 @@ export const IssueDetailWidgetModals = observer(function IssueDetailWidgetModals
       issueId,
       relationKey,
       data.map((i) => i.id)
-    );
+    ).catch((error: unknown) => toastNotSaved("Relation not saved", error)); // squadron
 
     toggleRelationModal(null, null);
   };

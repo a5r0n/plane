@@ -20,6 +20,8 @@ export type TNestRow = {
 const OPEN = new Set(["pending", "failed"]);
 const OUTCOMES = new Set(["done", "failed"]);
 const EFFECT = "effect:";
+// a block's reactions come from another item's change, so no step row here caused them
+const BLOCKS = "effect:blocks";
 
 const asList = (value: ReturnType<typeof parseSteps>): Partial<TStep>[] =>
   Array.isArray(value) ? value : value ? [value] : [];
@@ -41,7 +43,7 @@ const causeOf = (row: TNestRow) => row.provenance?.agent || row.provenance?.chan
 
 /**
  * Effect rows (agent `effect:<cause>`) go under the latest step row at or before them that finished a
- * step, preferring one whose cause matches; with none, they stay top-level.
+ * step, preferring one whose cause matches; with none, and for blocks', they stay top-level.
  */
 export const nestEffects = (rows: TNestRow[]): { children: Record<string, string[]>; nested: Set<string> } => {
   // on the same time an effect goes after its step, whichever way the list is sorted
@@ -51,6 +53,7 @@ export const nestEffects = (rows: TNestRow[]): { children: Record<string, string
   const parents: TNestRow[] = [];
   for (const row of ordered) {
     const agent = row.provenance?.agent ?? "";
+    if (agent === BLOCKS) continue;
     if (agent.startsWith(EFFECT)) {
       const wanted = agent.slice(EFFECT.length);
       const matching = parents.filter((p) => causeOf(p) === wanted);

@@ -45,6 +45,11 @@ describe("nestEffects", () => {
     expect(nestEffects(rows).children).toEqual({ press: ["e"] });
   });
 
+  it("leaves a block's rows top-level, since another item's change caused them", () => {
+    const rows = [step("a", "T1", "pending", "done"), effect("closed", "T2", "blocks"), effect("e", "T2", "app")];
+    expect(nestEffects(rows)).toEqual({ children: { a: ["e"] }, nested: new Set(["e"]) });
+  });
+
   it("leaves an effect with no earlier finish, or after only a reopen, top-level", () => {
     expect(nestEffects([effect("e", "T1", "app"), step("a", "T2", "pending", "done")]).nested.size).toBe(0);
     expect(nestEffects([step("r", "T1", "done", "pending"), effect("e", "T2", "app")]).nested.size).toBe(0);

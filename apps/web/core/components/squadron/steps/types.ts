@@ -12,6 +12,14 @@ export type TProvenance = { channel: "api" | "app"; session: string | null; agen
 // A button on a step: pressing it finishes the step with outcome; note asks for one first.
 export type TStepAction = { label: string; outcome: "done" | "failed"; note: boolean };
 
+// The other end of a block on a step; step null means that whole item. Closed blocks stay, open false.
+export type TStepBlock = {
+  item: { id: string; identifier: string; name: string };
+  step: TStepRef | null;
+  open: boolean;
+};
+export type TStepRef = { id: string; title: string };
+
 export type TStep = {
   id: string;
   issue: string;
@@ -25,6 +33,9 @@ export type TStep = {
   created_at: string;
   updated_at: string;
   actions: TStepAction[];
+  // What this step waits on, and what waits on it.
+  blocked_by?: TStepBlock[];
+  blocks?: TStepBlock[];
 };
 
 export type TStepInput = Partial<Pick<TStep, "title" | "detail" | "actor" | "status" | "note" | "not_before">> & {

@@ -17,6 +17,9 @@ import { IssueDetailWidgetButton } from "@/components/issues/issue-detail-widget
 import { useMember } from "@/hooks/store/use-member";
 import { useUser } from "@/hooks/store/user";
 // local imports
+import { toastNotSaved } from "../blocks/helpers";
+import { useBlocks } from "../blocks/use-blocks";
+import { WaitOnModal } from "../blocks/wait-on-modal";
 import { ApplyTemplateButton, ApplyTemplateLink } from "./apply-template";
 import { summarize } from "./helpers";
 import { Track } from "./track/track";
@@ -46,6 +49,9 @@ export const StepsPanel = observer(function StepsPanel({ workspaceSlug, projectI
   const { data: viewer } = useUser();
   const narrow = useNarrow();
   const [isOpen, setOpen] = useState(true);
+  const blocks = useBlocks();
+  // the step whose "Waits on…" picker is open
+  const [waitingId, setWaitingId] = useState<string | null>(null);
   const ref = { slug: workspaceSlug, projectId, issueId };
 
   useEffect(() => {
@@ -75,6 +81,7 @@ export const StepsPanel = observer(function StepsPanel({ workspaceSlug, projectI
     remove: (stepId) => report(store.remove(ref, stepId)),
     reorder: (next) => report(store.reorder(ref, next)),
     press: (stepId, action, note) => report(store.press(ref, stepId, action, note)),
+    waitOn: (stepId) => setWaitingId(stepId),
   };
   const actorOf = (id: string | null): TActor | undefined => {
     const user = id ? getUserDetails(id) : undefined;
@@ -82,6 +89,7 @@ export const StepsPanel = observer(function StepsPanel({ workspaceSlug, projectI
     return { id: user.id, name: user.display_name, avatarUrl: getFileURL(user.avatar_url ?? ""), isBot: !!user.is_bot };
   };
 
+  const waiting = steps.find((step) => step.id === waitingId);
   const summary = summarize(steps);
   const current = steps.find((step) => step.id === summary?.current?.id);
   const percentage = summary ? (summary.done / summary.total) * 100 : 0;
@@ -122,6 +130,7 @@ export const StepsPanel = observer(function StepsPanel({ workspaceSlug, projectI
             adding={adding}
             onAddingDone={() => store.setAdding(issueId, false)}
             handlers={handlers}
+            workspaceSlug={workspaceSlug}
             renderActorPicker={(value, onChange) => (
               <MemberDropdown
                 value={value}
@@ -140,6 +149,21 @@ export const StepsPanel = observer(function StepsPanel({ workspaceSlug, projectI
           )}
         </div>
       </Collapsible>
+      {waiting && (
+        <WaitOnModal
+          workspaceSlug={workspaceSlug}
+          projectId={projectId}
+          issueId={issueId}
+          stepTitle={waiting.title}
+          onClose={() => setWaitingId(null)}
+          onPick={(target, relatedStepId) =>
+            blocks
+              .waitOn(ref, waiting.id, target.id, relatedStepId)
+              .then(() => setWaitingId(null))
+              .catch((error: unknown) => toastNotSaved("Block not saved", error))
+          }
+        />
+      )}
       {!disabled && current && current.actor === viewer?.id && (
         <YourTurnBar
           step={current}

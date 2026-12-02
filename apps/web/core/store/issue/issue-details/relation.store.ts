@@ -14,6 +14,7 @@ import type { TRelationObject } from "@/components/issues/issue-detail-widgets/r
 import { REVERSE_RELATIONS } from "@plane/constants";
 // services
 import { IssueRelationService } from "@/services/issue";
+import { blocksStore } from "@/components/squadron/blocks/store"; // squadron
 // types
 import type { IIssueDetail } from "./root.store";
 export interface IIssueRelationStoreActions {
@@ -100,7 +101,10 @@ export class IssueRelationStore implements IIssueRelationStore {
         (relationKey) => !!ISSUE_RELATION_OPTIONS[relationKey]
       );
 
-      return issueRelationKeys.reduce((acc, curr) => acc + (issueRelations?.[curr]?.length ?? 0), 0);
+      return (
+        issueRelationKeys.reduce((acc, curr) => acc + (issueRelations?.[curr]?.length ?? 0), 0) +
+        blocksStore.count(issueId) // squadron
+      );
     }
   );
 
@@ -111,7 +115,10 @@ export class IssueRelationStore implements IIssueRelationStore {
 
   // actions
   fetchRelations = async (workspaceSlug: string, projectId: string, issueId: string) => {
-    const response = await this.issueRelationService.listIssueRelations(workspaceSlug, projectId, issueId);
+    const response = blocksStore.take(
+      issueId,
+      await this.issueRelationService.listIssueRelations(workspaceSlug, projectId, issueId)
+    ); // squadron
 
     runInAction(() => {
       Object.keys(response).forEach((key) => {
