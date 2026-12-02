@@ -29,12 +29,12 @@ vi.mock("@/components/issues/issue-detail-widgets/widget-button", () => ({ Issue
 
 const { StepsPanel } = await import("../panel");
 
-const storeWith = (steps: ReturnType<typeof step>[]) =>
+const storeWith = (steps: ReturnType<typeof step>[], remove = vi.fn()) =>
   new StepsStore({
     list: vi.fn().mockResolvedValue(steps),
     create: vi.fn(),
     update: vi.fn(),
-    remove: vi.fn(),
+    remove,
     reorder: vi.fn(),
     templates: vi.fn().mockResolvedValue([]),
     applyTemplate: vi.fn(),
@@ -70,6 +70,19 @@ describe("StepsPanel", () => {
     render(panel());
     await screen.findByText(/0\/1 done/);
     expect(screen.queryByText(/Your turn/)).toBeNull();
+  });
+
+  it("toasts the API's reason when a step that ends an open block can't be deleted", async () => {
+    const error = { error: "these steps end open blocks; remove the blocks first: KEY-1 › Build waits on KEY-2" };
+    state.store = storeWith([step({ title: "build" })], vi.fn().mockRejectedValue(error));
+    render(panel());
+    await userEvent.click(await screen.findByRole("button", { name: "Step actions" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await vi.waitFor(() =>
+      expect(state.toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Step not saved", message: error.error })
+      )
+    );
   });
 
   it("opens Waits on… for the step, saves the pick, and toasts a refused one", async () => {
