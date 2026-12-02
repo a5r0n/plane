@@ -11,6 +11,7 @@ export type TStepMenuAction =
   | "failed"
   | "skip"
   | "pending"
+  | "wait-on"
   | "edit"
   | "insert-above"
   | "insert-below"
@@ -23,6 +24,7 @@ export const ACTION_LABELS: Record<TStepMenuAction, string> = {
   failed: "Mark failed…",
   skip: "Skip",
   pending: "Back to pending",
+  "wait-on": "Waits on…",
   edit: "Edit (title, detail, actor)",
   "insert-above": "Insert step above",
   "insert-below": "Insert step below",
@@ -42,5 +44,7 @@ export const stepActions = (step: Pick<TStep, "status">, index: number, count: n
   const moves: TStepMenuAction[] = [];
   if (index > 0) moves.push("move-up");
   if (index < count - 1) moves.push("move-down");
-  return [...statuses, "edit", "insert-above", "insert-below", ...moves, "delete"];
+  // a done or skipped step can't start waiting
+  const waits: TStepMenuAction[] = step.status === "done" || step.status === "skipped" ? [] : ["wait-on"];
+  return [...statuses, ...waits, "edit", "insert-above", "insert-below", ...moves, "delete"];
 };

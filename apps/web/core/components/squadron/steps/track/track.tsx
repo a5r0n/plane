@@ -6,6 +6,7 @@
 
 import { useState } from "react";
 import { Sortable } from "@plane/ui";
+import { StepBlockChips } from "../../blocks/chips";
 import { currentStep, moveStep, stepTone } from "../helpers";
 import type { TStep } from "../types";
 import { stepActions } from "./actions";
@@ -29,13 +30,26 @@ export type TTrackProps = {
   onAddingDone?: () => void;
   renderActorPicker?: TActorPicker;
   handlers: TStepHandlers;
+  /** Links block chips to the other item. */
+  workspaceSlug?: string;
 };
 
 const STATUS: Record<TOutcome | "skipped", TStep["status"]> = { done: "done", failed: "failed", skipped: "skipped" };
 
 /** The path: done steps fold to one line, the current step opens as a card, later steps one line each. */
 export function Track(props: TTrackProps) {
-  const { steps, viewerId, actorOf, disabled, narrow, adding, onAddingDone, renderActorPicker, handlers } = props;
+  const {
+    steps,
+    viewerId,
+    actorOf,
+    disabled,
+    narrow,
+    adding,
+    onAddingDone,
+    renderActorPicker,
+    handlers,
+    workspaceSlug,
+  } = props;
   const [showDone, setShowDone] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [inserting, setInserting] = useState<number | null>(null);
@@ -56,6 +70,7 @@ export function Track(props: TTrackProps) {
     if (action === "done" || action === "skip") return finish(step, action === "done" ? "done" : "skipped");
     if (action === "failed") return setFailing(step.id);
     if (action === "pending") return handlers.update(step.id, { status: "pending", note: "" });
+    if (action === "wait-on") return handlers.waitOn(step.id);
     if (action === "edit") return setEditing(step.id);
     if (action === "insert-above") return setInserting(index);
     if (action === "insert-below") return setInserting(index + 1);
@@ -63,6 +78,11 @@ export function Track(props: TTrackProps) {
       return handlers.reorder(moveStep(steps, step.id, action === "move-up" ? -1 : 1));
     if (action === "delete") return handlers.remove(step.id);
   };
+
+  const chipsFor = (step: TStep) =>
+    step.blocked_by?.length || step.blocks?.length ? (
+      <StepBlockChips step={step} workspaceSlug={workspaceSlug} />
+    ) : undefined;
 
   const menuFor = (step: TStep) => {
     if (disabled) return null;
@@ -130,6 +150,7 @@ export function Track(props: TTrackProps) {
             tone={stepTone(step, viewerId)}
             disabled={disabled}
             menu={menuFor(step)}
+            blocks={chipsFor(step)}
             onFinish={(outcome, note) => void finish(step, outcome, note)}
             onRetry={() => void handlers.update(step.id, { status: "pending", note: "" })}
             onAction={(action, note) => void handlers.press(step.id, action, note)}
@@ -141,7 +162,7 @@ export function Track(props: TTrackProps) {
     const held = current?.status === "failed" && steps.indexOf(step) > currentIndex && step.status === "pending";
     return (
       <>
-        <StepRow step={step} actor={actorOf(step.actor)} held={held} menu={menuFor(step)} />
+        <StepRow step={step} actor={actorOf(step.actor)} held={held} menu={menuFor(step)} blocks={chipsFor(step)} />
         {failingForm}
       </>
     );

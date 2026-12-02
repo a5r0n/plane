@@ -19,6 +19,7 @@ type Props = {
   tone: TStepTone;
   disabled?: boolean;
   menu?: React.ReactNode;
+  blocks?: React.ReactNode;
   onFinish: (status: TOutcome | "skipped", note?: string) => void;
   onRetry: () => void;
   onAction: (action: TStepAction, note?: string) => void;
@@ -28,7 +29,18 @@ type Props = {
 type TFinishing = { outcome: TOutcome; action?: TStepAction };
 
 /** The current step, open: its buttons (or Finish / Failed) and Skip, or Retry / Skip once failed. */
-export function StepCard({ step, actor, tone, disabled, menu, onFinish, onRetry, onAction, onStartNow }: Props) {
+export function StepCard({
+  step,
+  actor,
+  tone,
+  disabled,
+  menu,
+  blocks,
+  onFinish,
+  onRetry,
+  onAction,
+  onStartNow,
+}: Props) {
   const [finishing, setFinishing] = useState<TFinishing | null>(null);
   const failed = step.status === "failed";
   const buttons = step.actions ?? [];
@@ -44,6 +56,7 @@ export function StepCard({ step, actor, tone, disabled, menu, onFinish, onRetry,
         <StepActor actor={actor} showName />
         {menu}
       </div>
+      {blocks}
       {failed && step.note && (
         <div className="rounded-sm bg-danger-subtle px-2 py-1 text-13 text-danger-primary">Failed: {step.note}</div>
       )}

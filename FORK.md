@@ -133,6 +133,14 @@ Progress"}`), overridable through `SQUADRON_STEP_EFFECTS`; a project without tho
 state change. Plane's own rows (block closed, set Blocked, unblocked) carry provenance agent
 `effect:blocks`; adding and removing a block are rows of the caller's.
 
+**Web.** A step's menu has "Waits on…": pick a work item, then one of its steps or the whole item.
+Each step shows its blocks as chips ("waiting on KEY-2 › Release", "KEY-3 › Build waits on this"),
+struck through once closed. The item's Relations panel lists step blocks under Blocked by and
+Blocking as "waiter ← target" rows, each with its own remove, and shows for an item with only step
+blocks (`squadron/blocks/`, hooked into `relation.store.ts` and the panel's `content.tsx`). The
+activity feed shows a block's rows by their text and keeps Plane's `effect:blocks` rows top-level. A
+refused block or relation (a loop, a done step) toasts the API's message.
+
 ## PQL filtering
 
 `plane.ext` shadows the v1 project work item list (`workspaces/<slug>/projects/<id>/work-items/` and

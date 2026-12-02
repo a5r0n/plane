@@ -15,6 +15,8 @@ export type TStepHandlers = {
   remove(stepId: string): Promise<unknown>;
   reorder(steps: TStep[]): Promise<unknown>;
   press(stepId: string, action: TStepAction, note?: string): Promise<unknown>;
+  // Opens the picker for what this step waits on.
+  waitOn(stepId: string): void;
 };
 
 export type TActorPicker = (value: string | null, onChange: (actor: string | null) => void) => ReactNode;

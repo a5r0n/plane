@@ -9,3 +9,7 @@
 **Edit:** render GitHub webhook rows (`github` case)
 
 **Why:** PR merges, closes, reviews and CI verdicts show in the item's history
+
+**Edit:** a block's rows render `IssueBlockActivity` before the switch
+
+**Why:** step blocks log their own text under the `blocked_by` and `blocking` fields, which upstream reads as whole-item relations

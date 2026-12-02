@@ -22,6 +22,7 @@ const handlers = (): TStepHandlers => ({
   remove: vi.fn().mockResolvedValue(undefined),
   reorder: vi.fn().mockResolvedValue(undefined),
   press: vi.fn().mockResolvedValue(undefined),
+  waitOn: vi.fn(),
 });
 
 const APPROVE = { label: "Approve", outcome: "done" as const, note: false };
