@@ -781,3 +781,40 @@ class TestGuest:
         assert guest.v1.post(base(pair.a) + "relations/remove/", gone, format="json").status_code == 403
         assert guest.app.post(session_base(pair.a) + "remove-relation/", gone, format="json").status_code == 403
         assert StepBlock.objects.count() == 1
+
+
+@pytest.mark.contract
+@pytest.mark.django_db
+def test_a_finish_whose_effect_starts_the_item_still_holds_it(
+    client, pair, create_user, django_capture_on_commit_callbacks
+):
+    """An owner step's `on done: state=In Progress` runs, then the hold; the effect's row landing later keeps it."""
+    from celery.signals import before_task_publish
+
+    from plane.bgtasks.issue_activities_task import issue_activity
+
+    detail = "on done: state=In Progress assign=next"
+    client.patch(base(pair.a) + f"steps/{pair.a1.id}/", {"detail": detail}, format="json")
+    link(client, pair.a, pair.b, pair.a2, pair.b1)
+
+    with django_capture_on_commit_callbacks() as callbacks:
+        finish(client, pair.a, pair.a1)
+    assert reload(pair.a).state.name == "Blocked"
+    assert BlockHold.objects.filter(issue=pair.a).exists()
+
+    def publish(*args, kwargs=None, headers=None, **options):
+        headers = dict(headers or {})
+        before_task_publish.send(sender=issue_activity.name, headers=headers, body=None)
+        with mock.patch("plane.bgtasks.issue_activities_task.notifications.delay"):
+            issue_activity.apply(kwargs=kwargs, headers=headers)
+
+    with mock.patch.object(issue_activity, "apply_async", side_effect=publish):
+        for callback in callbacks:
+            callback()
+    assert IssueActivity.objects.filter(issue=pair.a, field="state").count() >= 2  # the effect's and Plane's rows
+    assert reload(pair.a).state.name == "Blocked"
+    assert BlockHold.objects.filter(issue=pair.a).exists()
+
+    finish(client, pair.b, pair.b1)
+    assert reload(pair.a).state.name == "In Progress"
+    assert assignees(pair.a) == [create_user.id]

@@ -49,16 +49,17 @@ describe("step blocks between two items on the v1 API", () => {
     const [blocked, inProgress] = [await stateId("Blocked"), await stateId("In Progress")];
     ids.blocked = blocked;
     ids.inProgress = inProgress;
-    const make = async (name: string) => {
+    // A starts through a1's own effect; B is moved by hand
+    const make = async (name: string, first: Record<string, string>) => {
       const id = (await api.call<{ id: string }>("POST", items, { name: `Step blocks E2E ${name}` })).id;
       const path = await api.call<Step[]>("POST", steps(id, "set-path/"), {
-        steps: [1, 2].map((n) => ({ title: `${name}${n}`, actor: stack.userId })),
+        steps: [1, 2].map((n) => Object.assign({ title: `${name}${n}`, actor: stack.userId }, n === 1 ? first : {})),
       });
-      await api.call("PATCH", `${items}${id}/`, { state: inProgress });
+      if (name === "b") await api.call("PATCH", `${items}${id}/`, { state: inProgress });
       ids[name] = id;
       path.forEach((step) => (ids[step.title] = step.id));
     };
-    await Promise.all([make("a"), make("b")]);
+    await Promise.all([make("a", { detail: "on done: state=In Progress assign=next" }), make("b", {})]);
   });
 
   it("crosses two items without a loop, holds the waiter Blocked and lets both through", async () => {
@@ -69,7 +70,8 @@ describe("step blocks between two items on the v1 API", () => {
     const a2 = (await api.call<Step[]>("GET", steps(ids.a))).find((step) => step.id === ids.a2)!;
     expect(a2.blocked_by.map((entry) => [entry.step?.id, entry.open])).toEqual([[ids.b1, true]]);
 
-    await finish(ids.a, ids.a1);
+    expect((await read(ids.a)).state).not.toBe(ids.inProgress);
+    await finish(ids.a, ids.a1); // its effect starts A, whose next step is held
     expect((await read(ids.a)).state).toBe(ids.blocked);
 
     await finish(ids.b, ids.b1);
