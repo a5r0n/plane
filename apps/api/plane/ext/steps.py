@@ -19,6 +19,7 @@ from plane.api.views.issue import IssueDetailAPIEndpoint, WorkspaceIssueAPIEndpo
 from plane.app.permissions import ProjectEntityPermission
 from plane.bgtasks.webhook_task import webhook_activity
 from plane.db.models import Issue, IssueActivity, Workspace, WorkspaceMember
+from plane.ext import blocks
 from plane.ext.effects import core as effects
 from plane.ext.epics.routes import CYCLE, MODULE, P, W
 from plane.ext.models import ActivityProvenance, WorkItemStep
@@ -114,11 +115,11 @@ def path_data(issue_id):
 
 
 def step_read(step):
-    return plain(StepReadSerializer(step).data)
+    return blocks.attach([plain(StepReadSerializer(step).data)])[0]
 
 
 def path_read(issue_id):
-    return plain(StepReadSerializer(ordered(issue_id), many=True).data)
+    return blocks.attach(plain(StepReadSerializer(ordered(issue_id), many=True).data))
 
 
 def same_path(old, new):
@@ -140,7 +141,7 @@ def steps_for(issue_ids):
     """issue id -> {"steps": [...], "current_step": step or None}."""
     by_issue = {str(issue_id): [] for issue_id in issue_ids}
     rows = WorkItemStep.objects.filter(issue_id__in=list(issue_ids)).order_by("issue_id", *WorkItemStep.ORDER)
-    for row in plain(StepReadSerializer(rows, many=True).data):
+    for row in blocks.attach(plain(StepReadSerializer(rows, many=True).data)):
         by_issue[str(row["issue"])].append(row)
     return {key: {"steps": steps, "current_step": current_of(steps)} for key, steps in by_issue.items()}
 
@@ -285,10 +286,17 @@ def write_step(issue, step, data, actor_id, agent):
     slug = Workspace.objects.values_list("slug", flat=True).get(pk=issue.workspace_id)
     _after(issue, sender, "updated", old, new, step_id, slug, base_host(request=None, is_app=True), now)
     run_effects(issue, old, new, actor_id, agent, current_origin())
+    blocks.on_activity([activity])
 
 
 def _error(message, code=status.HTTP_400_BAD_REQUEST):
     return Response({"error": message}, status=code)
+
+
+def _refuse(message, code=status.HTTP_400_BAD_REQUEST):
+    """Undo this request's writes and answer with an error."""
+    transaction.set_rollback(True)
+    return _error(message, code)
 
 
 class StepBase(BaseAPIView):
@@ -328,6 +336,9 @@ class StepListCreateEndpoint(StepBase):
         step.save()
         steps.insert(position, step)
         renumber(steps)
+        loop = blocks.path_loop(issue.id)
+        if loop:
+            return _refuse(loop)
         step.refresh_from_db()
         new = step_data(step)
         record(request, issue, "created", f"added step {step.title!r}", None, new, step_id=str(step.id))
@@ -395,6 +406,10 @@ class StepDetailEndpoint(StepBase):
         step = issue and self.get_step(issue_id, step_id)
         if not step:
             return _error("Step not found", status.HTTP_404_NOT_FOUND)
+        held = blocks.open_ends([step.id])
+        if held:
+            return _error(held, status.HTTP_409_CONFLICT)
+        blocks.drop_closed([step.id], request)
         old = step_data(step)
         step.delete(soft=False)  # history lives in the activity row
         record(request, issue, "deleted", f"removed step {step.title!r}", old, None, step_id=old["id"])
@@ -450,6 +465,11 @@ class StepSetPathEndpoint(StepBase):
             if not serializer.is_valid():
                 return Response({"steps": {str(index): serializer.errors}}, status=status.HTTP_400_BAD_REQUEST)
             plans.append((entry.get("id"), dict(serializer.validated_data)))
+        dropped = [step_id for step_id in existing if step_id not in named]
+        held = blocks.open_ends(dropped)
+        if held:
+            return _error(held, status.HTTP_409_CONFLICT)
+        blocks.drop_closed(dropped, request)
 
         old = path_data(issue_id)
         steps = []
@@ -467,6 +487,9 @@ class StepSetPathEndpoint(StepBase):
             if step_id not in kept:
                 step.delete(soft=False)  # history lives in the activity row
         renumber(steps)
+        loop = blocks.path_loop(issue.id)
+        if loop:
+            return _refuse(loop)
         new = path_data(issue_id)
         if not same_path(old, new):
             record(request, issue, "updated", f"set the path ({len(new)} steps)", old, new)
@@ -490,6 +513,9 @@ class StepReorderEndpoint(StepBase):
             return _error("step_ids must name every step of this work item exactly once")
         old = path_data(issue_id)
         renumber([existing[step_id] for step_id in step_ids])
+        loop = blocks.path_loop(issue.id)
+        if loop:
+            return _refuse(loop)
         new = path_data(issue_id)
         if [s["id"] for s in old] != [s["id"] for s in new]:
             record(request, issue, "updated", "reordered the path", old, new)

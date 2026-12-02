@@ -271,9 +271,10 @@ class TestImplementsRelation:
         listed = api_key_client.get(relations_url(idea)).data
 
         assert set(listed) == UPSTREAM_KEYS | {"implemented_by", "implements"}
-        assert listed["blocked_by"] == [ref(blocker)]
+        whole = {"step": None, "related_step": None, "open": True}  # blocks also carry their ends
+        assert listed["blocked_by"] == [{**ref(blocker), **whole}]
         assert all(listed[key] == [] for key in UPSTREAM_KEYS - {"blocked_by"})
-        assert api_key_client.get(relations_url(blocker)).data["blocking"] == [ref(idea)]
+        assert api_key_client.get(relations_url(blocker)).data["blocking"] == [{**ref(idea), **whole}]
 
 
 @pytest.mark.contract

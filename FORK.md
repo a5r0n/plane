@@ -77,7 +77,8 @@ permissions (`ProjectEntityPermission`: project members and admins) with API-key
 items holds one stored relation, so removing it from either item removes it from both, and the
 activity on both items records the removal. The relation type is read from the stored relation, so
 callers send only `related_issue`. It answers 204, 400 without a valid `related_issue`, and 404 when
-the work item isn't in the project or the pair has no relation.
+the work item isn't in the project or the pair has no relation. A `blocked_by` / `blocking` can also
+name steps, stored apart from the pair's relation (Step blocks, below).
 
 The fork turns on upstream's dormant `implemented_by` / `implements` pair: an idea (or any item) is
 `implemented_by` the items that build it, and each of those `implements` it. It's stored as one
@@ -86,6 +87,51 @@ The fork turns on upstream's dormant `implemented_by` / `implements` pair: an id
 `implemented_by` and `implements` keys next to the other eight, the remove route above clears it from
 either side, and the activity on both items names it from that item's side. The item page's
 Relations widget shows "Implemented by" and "Implements", and you can add either from it.
+
+## Step blocks
+
+A `blocked_by` (or `blocking`) relation can name steps (`plane/ext/blocks.py`, table
+`squadron_ext_step_blocks`): `step` is always the waiter's step and `related_step` the target's, and
+either may be left out to mean the whole item. A block with no ends stays upstream's whole-item
+relation in `issue_relations`, one per pair; several step blocks may join one pair.
+
+- `POST .../work-items/<id>/relations/` with `step` and/or `related_step` (and the web app's
+  `issue-relation/`) needs `relation_type` `blocked_by` or `blocking` and exactly one item in
+  `issues`, else 400. Each step must be a step of its own item, and the waiting step must not be
+  `done` or `skipped` already. It answers 201 with the block, its ends (`{id, title}` or `null`)
+  and `open`; sending an existing block again answers it unchanged.
+- `GET .../relations/` adds `step`, `related_step` and `open` to every `blocked_by` and `blocking`
+  entry, and lists step blocks after the whole-item ones. The web app's list adds the same keys.
+- `POST .../relations/remove/` (and `remove-relation/`) with `step` and/or `related_step` removes
+  the one block with exactly those ends, from either item; 404 when there's none. Without ends it
+  removes the whole-item relation as before.
+- Step reads (`steps/`, a step, the item read's `steps`) carry `blocked_by` (what the step waits
+  on) and `blocks` (what waits on it): `[{item: {id, identifier, name}, step, open}]`.
+
+**Open and closed.** A step block closes once its target step is `done` or `skipped`, or its target
+item is in a `completed` or `cancelled` state or deleted; `failed` doesn't close it. It stays closed
+(`closed_at`) when the step is reopened. A whole-item block is open while its target is.
+
+**Loops** are refused with 400 naming the loop, on every block create (whole-item ones too, on v1
+and in the web app) and on every path write that could close one (add, reorder, set-path,
+apply-template). A step waits on the step before it and on its blocks' targets; a whole-item waiter
+end counts as its first step, a whole-item target end as its last, and an item with no path is one
+node. Only open blocks count. Loop checks in a workspace run one at a time, so two concurrent creates
+can't both close a loop.
+
+**Deleting steps.** A step that ends an open block can't be deleted (DELETE or set-path leaving it
+out): 409 naming the blocks. A step that ends only closed blocks is deleted with them, and the
+activity on both items records it.
+
+**Blocked.** When an open step block holds an `In Progress` item's current step (or holds the
+whole item), Plane sets the item `Blocked` and records that it did (`squadron_ext_block_holds`).
+When nothing open holds it any more, and it's still the `Blocked` Plane set, Plane sets it back to
+`In Progress` and assigns the current step's actor. Any other state change ends Plane's claim, so a
+`Blocked` set by a person is never touched. A whole-item `blocked_by` changes no state. The state
+names are `blocks` in `effects/defaults.json` (`{"blocked": "Blocked", "unblocked": "In
+Progress"}`), overridable through `SQUADRON_STEP_EFFECTS`; a project without those states gets no
+state change. Plane's own rows (block closed, set Blocked, unblocked) carry provenance agent
+`effect:blocks`; adding and removing a block are rows of the caller's.
 
 ## PQL filtering
 
@@ -128,7 +174,8 @@ v1 routes, API key, under `workspaces/<slug>/projects/<id>/work-items/<item id>/
 - `steps/reorder/`: POST `{"step_ids": [...]}`, naming every step of the item once.
 
 DELETE and set-path remove steps for good (a hard delete, not upstream's soft delete); the
-removed step survives only in the activity row.
+removed step survives only in the activity row. A step that ends an open step block can't be
+removed (409, Step blocks below).
 
 Every write that changes something adds one `IssueActivity` row (`field` `step`; old and new values
 are the step, or the whole path for set-path and reorder, as JSON), bumps the item's `updated_at`,
@@ -159,9 +206,10 @@ failure stays.
   workspace, so two linked repos with the same PR number share it; `passed` → done, `failed` → failed with the failing
   checks in the note, `didn't run` → no change; a `pushed` row sets a failed wait back to pending,
   and a verdict for a head pushed over is ignored.
-- `children` (plug-in): done once the item has at least one `blocked_by` and every blocker is in a
-  `completed` or `cancelled` state; judged on blocker state changes, relation changes and a
-  blocker's deletion.
+- `children` (plug-in): done once the item has at least one block and every one is closed: a
+  whole-item `blocked_by` once its blocker is in a `completed` or `cancelled` state, a step block once
+  it closed (Step blocks, below); judged on blocker state changes, relation changes and a blocker's
+  deletion.
 
 **Buttons and outcome effects** (`plane/ext/effects/`): in a step's detail, `actions: Label=outcome[+note], ...`
 names buttons (`done` or `failed`; `failed` always needs a note), and `on done: ...` / `on failed: ...`
@@ -189,7 +237,7 @@ before is ignored on its own; the step's other lines still count.
   outside the project or a guest.
 - Effects may finish waits whose effects run too, up to `max_hops` (5) deep: the provenance header
   carries `hop`, and a finish at the cap runs no effects.
-- Defaults: `effects/defaults.json` (`people`, `roles`, `hold`, `max_hops`, and the `person` lines), its
+- Defaults: `effects/defaults.json` (`people`, `roles`, `hold`, `max_hops`, `blocks`, and the `person` lines), its
   top-level keys overridden by the JSON file at `SQUADRON_STEP_EFFECTS`. A step whose actor is in
   `people` gets the `person` lines under its own (a line of its own wins). `people` is empty by
   default, so the defaults do nothing until configured. A bad override file is logged and ignored.
@@ -601,6 +649,8 @@ API token, project), then checks cross-service flows:
   provenance the task records are covered in pytest.
 - `tests/github.test.ts`: the GitHub webhook's signature check, ping and queueing; the rows it
   writes need celery, so pytest covers them.
+- `tests/step-blocks.test.ts`: two items waiting on each other's steps: a loop refused, the waiter
+  held Blocked after its first step's effect starts it, then both run through.
 - `tests/activity-feed.test.ts`: the workspace feed: a new reader, ack then an empty wait, a step
   waking a held request, and a plain request served while more feed requests are held than there
   are workers.

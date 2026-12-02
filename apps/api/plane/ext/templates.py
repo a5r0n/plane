@@ -14,6 +14,7 @@ from rest_framework.response import Response
 from plane.api.views.base import BaseAPIView
 from plane.app.permissions import ProjectEntityPermission
 from plane.db.models import Project
+from plane.ext import blocks
 from plane.ext.effects.config import settings as effect_settings
 from plane.ext.models import StepTemplate, WorkItemStep
 from plane.ext.session import Session
@@ -211,6 +212,10 @@ class StepApplyTemplateEndpoint(StepBase):
             added.append(step)
         steps[position:position] = added
         renumber(steps)
+        loop = blocks.path_loop(issue.id)
+        if loop:
+            transaction.set_rollback(True)
+            return _error(loop)
         new = path_data(issue_id)
         record(request, issue, "updated", f"applied template '{template.name}' ({len(added)} steps)", old, new)
         return Response(path_read(issue_id))  # a wait may have finished a step

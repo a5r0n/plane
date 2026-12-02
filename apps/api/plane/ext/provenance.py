@@ -76,6 +76,9 @@ def record_provenance(activities, request=None, agent=None):
     token = ORIGIN.set(provenance)
     try:
         on_activity(activities)
+        from plane.ext import blocks  # imports effects, which import this module
+
+        blocks.on_activity(activities)
     finally:
         ORIGIN.reset(token)
 

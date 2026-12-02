@@ -41,6 +41,13 @@ def _check(data, path):
     hops = data.get("max_hops", 0)
     if isinstance(hops, bool) or not isinstance(hops, int) or hops < 0:
         raise ConfigError(f"{path}: max_hops must be a whole number")
+    marks = data.get("blocks", {"blocked": "", "unblocked": ""})
+    if (
+        not isinstance(marks, dict)
+        or set(marks) != {"blocked", "unblocked"}
+        or not all(isinstance(v, str) for v in marks.values())
+    ):
+        raise ConfigError(f"{path}: blocks maps blocked and unblocked to state names")
     person = data.get("person", {})
     if not isinstance(person, dict) or not set(person) <= set(LINES):
         raise ConfigError(f"{path}: person takes {', '.join(LINES)}")
