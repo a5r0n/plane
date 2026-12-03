@@ -97,8 +97,9 @@ relation in `issue_relations`, one per pair; several step blocks may join one pa
 
 - `POST .../work-items/<id>/relations/` with `step` and/or `related_step` (and the web app's
   `issue-relation/`) needs `relation_type` `blocked_by` or `blocking` and exactly one item in
-  `issues`, else 400. Each step must be a step of its own item, and the waiting step must not be
-  `done` or `skipped` already. It answers 201 with the block, its ends (`{id, title}` or `null`)
+  `issues`, else 400. Both items must be in the same project, each step must be a step of its own
+  item, and the waiting step must not be `done` or `skipped` already. Whole-item relations may still
+  cross projects. It answers 201 with the block, its ends (`{id, title}` or `null`)
   and `open`; sending an existing block again answers it unchanged.
 - `GET .../relations/` adds `step`, `related_step` and `open` to every `blocked_by` and `blocking`
   entry, and lists step blocks after the whole-item ones. The web app's list adds the same keys.
@@ -133,7 +134,9 @@ Progress"}`), overridable through `SQUADRON_STEP_EFFECTS`; a project without tho
 state change. Plane's own rows (block closed, set Blocked, unblocked) carry provenance agent
 `effect:blocks`; adding and removing a block are rows of the caller's.
 
-**Web.** A step's menu has "Waits on…": pick a work item, then one of its steps or the whole item.
+**Web.** A step's menu has "Waits on…": pick a work item of the same project (one row each: ID,
+state icon, title; arrow keys and Enter pick; a full-screen sheet on a narrow screen), then one of
+its steps or the whole item.
 Each step shows its blocks as chips ("waiting on KEY-2 › Release", "KEY-3 › Build waits on this"),
 struck through once closed. The item's Relations panel lists step blocks under Blocked by and
 Blocking as "waiter ← target" rows, each with its own remove, and shows for an item with only step

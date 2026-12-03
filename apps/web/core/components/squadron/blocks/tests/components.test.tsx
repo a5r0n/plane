@@ -15,17 +15,22 @@ import type { TStepHandlers } from "../../steps/track/types";
 import { StepBlockChips } from "../chips";
 import { blockRowText, hasStepBlocks, StepBlockRows } from "../relation-rows";
 import { blocksStore } from "../store";
-import { WaitOnPicker } from "../wait-on-modal";
+import { WaitOnModal, WaitOnPicker } from "../wait-on-modal";
 import type { TWaitOnTarget } from "../wait-on-modal";
 import { BUILD, RELEASE, row } from "./fixtures";
 
-const mocks = vi.hoisted(() => ({ remove: vi.fn(), toast: vi.fn() }));
+const mocks = vi.hoisted(() => ({ remove: vi.fn(), toast: vi.fn(), searchIssues: vi.fn() }));
 
 vi.mock("@plane/propel/toast", () => ({ TOAST_TYPE: { ERROR: "error" }, setToast: mocks.toast }));
 vi.mock("../use-blocks", () => ({ useBlocks: () => ({ waitOn: vi.fn(), remove: mocks.remove }) }));
 vi.mock("@/hooks/store/use-project", () => ({ useProject: () => ({ getProjectIdentifierById: () => "KEY" }) }));
 vi.mock("@/hooks/store/use-issue-detail", () => ({
   useIssueDetail: () => ({ issue: { getIssueById: () => ({ project_id: "p1" }) } }),
+}));
+vi.mock("@/services/project", () => ({
+  ProjectService: class {
+    projectIssuesSearch = mocks.searchIssues;
+  },
 }));
 vi.mock("@/hooks/use-debounce", () => ({ default: (value: string) => value }));
 
@@ -35,12 +40,13 @@ beforeEach(() => {
   mocks.toast.mockReset();
 });
 
-const target = (n: number): TWaitOnTarget => ({
+const target = (n: number, more: Partial<TWaitOnTarget> = {}): TWaitOnTarget => ({
   id: `i${n}`,
   name: `item ${n}`,
   project_id: "p1",
   project__identifier: "KEY",
   sequence_id: n,
+  ...more,
 });
 const end = (n: number, s: { id: string; title: string } | null, open = true) => ({
   item: { id: `i${n}`, identifier: `KEY-${n}`, name: `item ${n}` },
@@ -99,8 +105,8 @@ describe("Waits on… in the step menu", () => {
 });
 
 describe("WaitOnPicker", () => {
-  const setup = (onPick = vi.fn().mockResolvedValue(undefined)) => {
-    const search = vi.fn().mockResolvedValue([target(1), target(2)]);
+  const setup = (found = [target(1), target(2), target(3)], onPick = vi.fn().mockResolvedValue(undefined)) => {
+    const search = vi.fn().mockResolvedValue(found);
     const listSteps = vi
       .fn()
       .mockResolvedValue([step({ id: "s9", title: "Release" }), step({ title: "Ship", status: "done" })]);
@@ -108,6 +114,7 @@ describe("WaitOnPicker", () => {
       <WaitOnPicker
         stepTitle="Build"
         issueId="i1"
+        projectId="p1"
         search={search}
         listSteps={listSteps}
         onPick={onPick}
@@ -116,6 +123,7 @@ describe("WaitOnPicker", () => {
     );
     return { search, listSteps, onPick };
   };
+  const options = () => screen.queryAllByRole("option");
 
   it("searches items without this one, then picks one of its steps", async () => {
     const { search, listSteps, onPick } = setup();
@@ -136,6 +144,77 @@ describe("WaitOnPicker", () => {
     await userEvent.click(await screen.findByText("item 2"));
     await userEvent.click(screen.getByRole("button", { name: "The whole item" }));
     expect(onPick).toHaveBeenCalledWith(target(2), null);
+  });
+
+  it("offers only items of the waiting item's project", async () => {
+    setup([target(2), target(7, { project_id: "p2", project__identifier: "OTHER" })]);
+    await screen.findByText("item 2");
+    expect(screen.queryByText("item 7")).toBeNull();
+    expect(options()).toHaveLength(1);
+  });
+
+  it("shows each item as one row: ID, state icon, one-line title", async () => {
+    setup([target(2, { state__group: "completed", state__color: "#00aa00" }), target(3)]);
+    const [done, open] = await waitFor(() => {
+      expect(options()).toHaveLength(2);
+      return options();
+    });
+    const cells = [...done.children];
+    expect(cells[0].textContent).toBe("KEY-2");
+    expect(cells[1].tagName.toLowerCase()).toBe("svg");
+    expect(cells[2].textContent).toBe("item 2");
+    expect(cells[2].className).toContain("truncate");
+    expect(open.children[1].tagName.toLowerCase()).toBe("span"); // no state, column kept
+    expect(done.className).toContain("grid-cols-subgrid");
+  });
+
+  it("highlights the first match; arrows move it and Enter picks it", async () => {
+    const { listSteps } = setup();
+    await waitFor(() => expect(options()).toHaveLength(2));
+    const selected = () => options().map((o) => o.getAttribute("aria-selected"));
+    expect(selected()).toEqual(["true", "false"]);
+    const input = screen.getByLabelText("Search work items");
+    await userEvent.type(input, "{ArrowDown}{ArrowDown}");
+    expect(selected()).toEqual(["false", "true"]);
+    await userEvent.type(input, "{ArrowUp}");
+    expect(selected()).toEqual(["true", "false"]);
+    await userEvent.type(input, "{ArrowDown}{Enter}");
+    expect(listSteps).toHaveBeenCalledWith(target(3));
+  });
+
+  it("fades the bottom edge only while more rows are below", async () => {
+    setup();
+    await waitFor(() => expect(options()).toHaveLength(2));
+    const list = screen.getByRole("listbox");
+    Object.defineProperty(list, "scrollHeight", { configurable: true, value: 400 });
+    Object.defineProperty(list, "clientHeight", { configurable: true, value: 320 });
+    list.scrollTop = 0;
+    list.dispatchEvent(new Event("scroll"));
+    expect(await screen.findByTestId("more-below")).toBeTruthy();
+    list.scrollTop = 80;
+    list.dispatchEvent(new Event("scroll"));
+    await waitFor(() => expect(screen.queryByTestId("more-below")).toBeNull());
+  });
+});
+
+describe("WaitOnModal", () => {
+  it("searches the waiting item's project only, in a sheet that fills a narrow screen", async () => {
+    mocks.searchIssues.mockReset().mockResolvedValue([target(2)]);
+    render(
+      <WaitOnModal
+        workspaceSlug="ws"
+        projectId="p1"
+        issueId="i1"
+        stepTitle="Build"
+        onPick={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    await screen.findByText("item 2");
+    expect(mocks.searchIssues).toHaveBeenCalledWith("ws", "p1", { search: "", workspace_search: false });
+    const sheet = screen.getByRole("dialog").querySelector(".bg-surface-1") ?? screen.getByRole("dialog");
+    expect(sheet.className).toMatch(/(^| )h-full( |$)/);
+    expect(sheet.className).toContain("sm:max-w-xl");
   });
 });
 

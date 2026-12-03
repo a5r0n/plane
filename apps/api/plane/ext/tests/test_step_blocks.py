@@ -259,6 +259,74 @@ class TestCreateAndList:
         assert theirs.new_value == f"BK-{pair.a.sequence_id}"
 
 
+@pytest.fixture
+def stranger(client, workspace, create_user):
+    """An item with a path in a second project of the same workspace."""
+    other = make_project(workspace, create_user, "Elsewhere", "EW")
+    issue = make_issue(other, "X")
+    steps = set_path(client, issue, ["x1", "x2"], create_user)
+    return SimpleNamespace(issue=issue, **steps)
+
+
+@pytest.mark.contract
+@pytest.mark.django_db
+class TestSameProjectOnly:
+    @pytest.mark.parametrize("relation_type", ["blocked_by", "blocking"])
+    @pytest.mark.parametrize("ends", ["both", "step", "related_step"])
+    def test_a_step_block_across_projects_is_refused(self, client, pair, stranger, relation_type, ends):
+        # blocked_by: A's a2 waits on X's x1, posted from A; blocking: X's x1 waits on A's a2, posted from A
+        if relation_type == "blocked_by":
+            waiter, target, step, related_step = pair.a, stranger.issue, pair.a2, stranger.x1
+        else:
+            waiter, target, step, related_step = stranger.issue, pair.a, stranger.x1, pair.a2
+        response = link(
+            client,
+            waiter,
+            target,
+            step=step if ends != "related_step" else None,
+            related_step=related_step if ends != "step" else None,
+            relation_type=relation_type,
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert "own project" in response.json()["error"]
+        assert not StepBlock.objects.exists()
+        assert not IssueRelation.objects.exists()
+        assert not IssueActivity.objects.filter(field__in=["blocked_by", "blocking"]).exists()
+
+    def test_the_session_api_refuses_it_too(self, session, pair, stranger):
+        body = {"relation_type": "blocked_by", "issues": [str(stranger.issue.id)], "step": str(pair.a2.id)}
+        response = session.post(session_base(pair.a) + "issue-relation/", body, format="json")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert "own project" in response.json()["error"]
+        assert not StepBlock.objects.exists()
+
+    @pytest.mark.parametrize("relation_type", ["blocked_by", "blocking", "relates_to"])
+    def test_whole_item_relations_across_projects_still_save(self, client, pair, stranger, relation_type):
+        body = {"relation_type": relation_type, "issues": [str(stranger.issue.id)]}
+        response = client.post(base(pair.a) + "relations/", body, format="json")
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        assert IssueRelation.objects.count() == 1
+        assert not StepBlock.objects.exists()
+
+    def test_a_same_project_step_block_still_saves(self, client, pair, stranger):
+        assert link(client, pair.a, pair.b, pair.a2, pair.b1).status_code == status.HTTP_201_CREATED
+        assert StepBlock.objects.count() == 1
+
+    def test_an_old_cross_project_step_block_can_still_be_removed(self, client, pair, stranger, project):
+        StepBlock.objects.create(
+            issue=pair.a,
+            step=pair.a2,
+            related_issue=stranger.issue,
+            related_step=stranger.x1,
+            project=project,
+            workspace=project.workspace,
+        )
+        response = unlink(client, pair.a, stranger.issue, step=pair.a2, related_step=stranger.x1)
+        assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
+        assert not StepBlock.objects.exists()
+
+
 # removal
 
 
