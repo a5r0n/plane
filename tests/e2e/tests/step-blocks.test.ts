@@ -82,4 +82,19 @@ describe("step blocks between two items on the v1 API", () => {
     await finish(ids.a, ids.a2);
     await finish(ids.b, ids.b2);
   });
+
+  it("refuses a step block on an item in another project, and saves nothing", async () => {
+    const other = await api.call<{ id: string }>("POST", "projects/", { name: "E2E other", identifier: "E2EO" });
+    const stranger = (
+      await api.call<{ id: string }>("POST", `projects/${other.id}/work-items/`, { name: "Step blocks E2E stranger" })
+    ).id;
+    const a2 = async () => (await api.call<Step[]>("GET", steps(ids.a))).find((step) => step.id === ids.a2)!;
+    const before = (await a2()).blocked_by;
+    await expect(
+      api.call("POST", `${items}${ids.a}/relations/`, { relation_type: "blocked_by", issues: [stranger], step: ids.a2 })
+    ).rejects.toThrow(/400.*own project/);
+    expect((await a2()).blocked_by).toEqual(before);
+    // a whole-item relation may still cross projects
+    await api.call("POST", `${items}${ids.a}/relations/`, { relation_type: "relates_to", issues: [stranger] });
+  });
 });

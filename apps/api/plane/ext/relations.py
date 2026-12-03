@@ -117,6 +117,11 @@ class StepEndsMixin:
         )
         if other is None:
             return _error("No such work item in issues")
+        if other.project_id != this.project_id:
+            return _error(
+                f"A step can only wait on a work item in its own project: "
+                f"{blocks.identifier(this)} and {blocks.identifier(other)} are in different projects"
+            )
         reverse = relation_type == "blocking"
         waiter, target = (other, this) if reverse else (this, other)
         try:
