@@ -45,7 +45,8 @@ globalThis.ResizeObserver ??= class {
   disconnect() {}
 } as unknown as typeof ResizeObserver;
 
-const { ApplyTemplateButton, squadronDialogOpen } = await import("../apply-template");
+const { ApplyTemplateButton } = await import("../apply-template");
+const { squadronDialogOpen } = await import("../../keep-peek");
 const { IssueView } = await import("@/components/issues/peek-overview/view");
 
 const TEMPLATES = [

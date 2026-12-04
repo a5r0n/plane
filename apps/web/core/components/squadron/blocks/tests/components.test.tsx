@@ -23,7 +23,9 @@ const mocks = vi.hoisted(() => ({ remove: vi.fn(), toast: vi.fn(), searchIssues:
 
 vi.mock("@plane/propel/toast", () => ({ TOAST_TYPE: { ERROR: "error" }, setToast: mocks.toast }));
 vi.mock("../use-blocks", () => ({ useBlocks: () => ({ waitOn: vi.fn(), remove: mocks.remove }) }));
-vi.mock("@/hooks/store/use-project", () => ({ useProject: () => ({ getProjectIdentifierById: () => "KEY" }) }));
+vi.mock("@/hooks/store/use-project", () => ({
+  useProject: () => ({ getProjectIdentifierById: () => "KEY", getProjectById: () => ({ name: "Squad" }) }),
+}));
 vi.mock("@/hooks/store/use-issue-detail", () => ({
   useIssueDetail: () => ({ issue: { getIssueById: () => ({ project_id: "p1" }) } }),
 }));
@@ -105,87 +107,120 @@ describe("Waits on… in the step menu", () => {
 });
 
 describe("WaitOnPicker", () => {
+  const STEPS = () => [
+    step({ id: "s8", title: "Build", status: "done" }),
+    step({ id: "s9", title: "Release" }),
+    step({ id: "s10", title: "Verify" }),
+  ];
   const setup = (found = [target(1), target(2), target(3)], onPick = vi.fn().mockResolvedValue(undefined)) => {
     const search = vi.fn().mockResolvedValue(found);
-    const listSteps = vi
-      .fn()
-      .mockResolvedValue([step({ id: "s9", title: "Release" }), step({ title: "Ship", status: "done" })]);
+    const listSteps = vi.fn().mockResolvedValue(STEPS());
+    const onClose = vi.fn();
     render(
       <WaitOnPicker
-        stepTitle="Build"
+        stepTitle="Deploy"
         issueId="i1"
         projectId="p1"
+        projectName="Squad"
         search={search}
         listSteps={listSteps}
         onPick={onPick}
-        onClose={vi.fn()}
+        onClose={onClose}
       />
     );
-    return { search, listSteps, onPick };
+    return { search, listSteps, onPick, onClose };
   };
-  const options = () => screen.queryAllByRole("option");
+  const options = () => screen.queryAllByRole("treeitem");
+  const save = () => screen.getByRole("button", { name: "Wait on this" }) as HTMLButtonElement;
+  const summary = () => screen.getByTestId("wait-on-summary").textContent;
+  const active = () => options().findIndex((o) => o.hasAttribute("data-active"));
 
-  it("searches items without this one, then picks one of its steps", async () => {
-    const { search, listSteps, onPick } = setup();
+  it("searches items of this project without this one", async () => {
+    const { search } = setup([target(1), target(2), target(7, { project_id: "p2", project__identifier: "OTHER" })]);
+    expect(screen.getByPlaceholderText("Search work items in Squad")).toBeTruthy();
     await userEvent.type(screen.getByLabelText("Search work items"), "rel");
     await waitFor(() => expect(search).toHaveBeenLastCalledWith("rel"));
-    expect(screen.queryByText("item 1")).toBeNull();
-    await userEvent.click(await screen.findByText("item 2"));
-    expect(listSteps).toHaveBeenCalledWith(target(2));
-    expect(await screen.findByText("(done)")).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Release" }));
-    expect(onPick).toHaveBeenCalledWith(target(2), "s9");
-  });
-
-  it("picks the whole item, or goes back for another", async () => {
-    const { onPick } = setup();
-    await userEvent.click(await screen.findByText("item 2"));
-    await userEvent.click(screen.getByRole("button", { name: "← Another item" }));
-    await userEvent.click(await screen.findByText("item 2"));
-    await userEvent.click(screen.getByRole("button", { name: "The whole item" }));
-    expect(onPick).toHaveBeenCalledWith(target(2), null);
-  });
-
-  it("offers only items of the waiting item's project", async () => {
-    setup([target(2), target(7, { project_id: "p2", project__identifier: "OTHER" })]);
     await screen.findByText("item 2");
+    expect(screen.queryByText("item 1")).toBeNull();
     expect(screen.queryByText("item 7")).toBeNull();
     expect(options()).toHaveLength(1);
   });
 
-  it("shows each item as one row: ID, state icon, one-line title", async () => {
-    setup([target(2, { state__group: "completed", state__color: "#00aa00" }), target(3)]);
-    const [done, open] = await waitFor(() => {
-      expect(options()).toHaveLength(2);
-      return options();
-    });
-    const cells = [...done.children];
-    expect(cells[0].textContent).toBe("KEY-2");
-    expect(cells[1].tagName.toLowerCase()).toBe("svg");
-    expect(cells[2].textContent).toBe("item 2");
-    expect(cells[2].className).toContain("truncate");
-    expect(open.children[1].tagName.toLowerCase()).toBe("span"); // no state, column kept
-    expect(done.className).toContain("grid-cols-subgrid");
+  it("expands a row in place into the whole item and its steps, and collapses it again", async () => {
+    const { listSteps } = setup();
+    await userEvent.click(await screen.findByText("item 2"));
+    expect(listSteps).toHaveBeenCalledWith(target(2));
+    expect(await screen.findByText("Release")).toBeTruthy();
+    expect(screen.getByText("item 3")).toBeTruthy(); // the list stays
+    expect(screen.getByText("Whole item")).toBeTruthy();
+    expect(screen.getByText("Waits until KEY-2 is done")).toBeTruthy();
+    expect(screen.getByText("Done")).toBeTruthy();
+    expect(screen.getByText("Next step")).toBeTruthy();
+    expect(screen.getByText("Not started")).toBeTruthy();
+    const first = options()[0];
+    expect(first.getAttribute("aria-expanded")).toBe("true");
+    await userEvent.click(screen.getByText("item 2"));
+    expect(screen.queryByText("Release")).toBeNull();
+    expect(first.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("highlights the first match; arrows move it and Enter picks it", async () => {
-    const { listSteps } = setup();
+  it("only selects on tap; Wait on this saves the pick", async () => {
+    const { onPick } = setup();
+    expect(save().disabled).toBe(true);
+    expect(summary()).toBe("Nothing picked yet.");
+    await userEvent.click(await screen.findByText("item 2"));
+    await userEvent.click(await screen.findByText("Release"));
+    await userEvent.dblClick(screen.getByText("Verify"));
+    expect(onPick).not.toHaveBeenCalled();
+    expect(summary()).toBe("Deploy will wait on KEY-2 · Verify.");
+    await userEvent.click(screen.getByText("Whole item"));
+    expect(summary()).toBe("Deploy will wait on KEY-2.");
+    const picked = options().filter((o) => o.getAttribute("aria-selected") === "true");
+    expect(picked.map((o) => o.textContent)).toEqual(["Whole itemWaits until KEY-2 is done"]);
+    await userEvent.click(screen.getByText("Release"));
+    expect(save().disabled).toBe(false);
+    await userEvent.click(save());
+    expect(onPick).toHaveBeenCalledTimes(1);
+    expect(onPick).toHaveBeenCalledWith(target(2), "s9");
+  });
+
+  it("keeps Wait on this disabled with nothing picked, and Cancel and the close button close", async () => {
+    const { onPick, onClose } = setup();
+    await userEvent.click(await screen.findByText("item 2"));
+    await screen.findByText("Release");
+    await userEvent.click(save());
+    expect(onPick).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("walks rows and options with the arrows; Enter expands a row and selects an option", async () => {
+    const { listSteps, onPick } = setup();
     await waitFor(() => expect(options()).toHaveLength(2));
-    const selected = () => options().map((o) => o.getAttribute("aria-selected"));
-    expect(selected()).toEqual(["true", "false"]);
+    expect(active()).toBe(0);
     const input = screen.getByLabelText("Search work items");
     await userEvent.type(input, "{ArrowDown}{ArrowDown}");
-    expect(selected()).toEqual(["false", "true"]);
-    await userEvent.type(input, "{ArrowUp}");
-    expect(selected()).toEqual(["true", "false"]);
-    await userEvent.type(input, "{ArrowDown}{Enter}");
-    expect(listSteps).toHaveBeenCalledWith(target(3));
+    expect(active()).toBe(1);
+    await userEvent.type(input, "{ArrowUp}{Enter}");
+    expect(listSteps).toHaveBeenCalledWith(target(2));
+    await screen.findByText("Release");
+    // KEY-2, Whole item, Build, Release, Verify, KEY-3
+    expect(options()).toHaveLength(6);
+    await userEvent.type(input, "{ArrowDown}{ArrowDown}{ArrowDown}");
+    expect(options()[active()].textContent).toContain("Release");
+    expect(input.getAttribute("aria-activedescendant")).toBe(options()[active()].id);
+    await userEvent.type(input, "{Enter}");
+    expect(summary()).toBe("Deploy will wait on KEY-2 · Release.");
+    expect(onPick).not.toHaveBeenCalled();
+    await userEvent.type(input, "{ArrowDown}{ArrowDown}{ArrowDown}");
+    expect(options()[active()].textContent).toContain("item 3");
   });
 
   it("fades the bottom edge only while more rows are below", async () => {
     setup();
     await waitFor(() => expect(options()).toHaveLength(2));
-    const list = screen.getByRole("listbox");
+    const list = screen.getByRole("tree");
     Object.defineProperty(list, "scrollHeight", { configurable: true, value: 400 });
     Object.defineProperty(list, "clientHeight", { configurable: true, value: 320 });
     list.scrollTop = 0;
@@ -198,7 +233,7 @@ describe("WaitOnPicker", () => {
 });
 
 describe("WaitOnModal", () => {
-  it("searches the waiting item's project only, in a sheet that fills a narrow screen", async () => {
+  it("searches the waiting item's project only, full-screen on a phone and a capped dialog on desktop", async () => {
     mocks.searchIssues.mockReset().mockResolvedValue([target(2)]);
     render(
       <WaitOnModal
@@ -212,9 +247,12 @@ describe("WaitOnModal", () => {
     );
     await screen.findByText("item 2");
     expect(mocks.searchIssues).toHaveBeenCalledWith("ws", "p1", { search: "", workspace_search: false });
-    const sheet = screen.getByRole("dialog").querySelector(".bg-surface-1") ?? screen.getByRole("dialog");
-    expect(sheet.className).toMatch(/(^| )h-full( |$)/);
-    expect(sheet.className).toContain("sm:max-w-xl");
+    expect(screen.getByPlaceholderText("Search work items in Squad")).toBeTruthy();
+    const panel = document.querySelector("[data-squadron-keep-peek]") as HTMLElement;
+    expect(panel).toBeTruthy();
+    expect(panel.className).toMatch(/(^| )h-full( |$)/);
+    expect(panel.className).toContain("sm:max-w-[560px]");
+    expect(panel.className).toContain("600px");
   });
 });
 
