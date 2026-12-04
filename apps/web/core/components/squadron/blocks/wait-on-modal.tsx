@@ -6,7 +6,7 @@
 
 import { Dialog } from "@headlessui/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, Ref } from "react";
 import { observer } from "mobx-react";
 import { ChevronRight, Search, X } from "lucide-react";
 import { Button } from "@plane/propel/button";
@@ -38,6 +38,7 @@ type PickerProps = {
   listSteps: (target: TWaitOnTarget) => Promise<TStep[]>;
   onPick: (target: TWaitOnTarget, relatedStepId: string | null) => Promise<unknown>;
   onClose: () => void;
+  searchRef?: Ref<HTMLInputElement>;
 };
 
 // What is picked: an item, and one of its steps or (step null) the whole item.
@@ -83,7 +84,7 @@ function Radio({ on }: { on: boolean }) {
 
 /** Pick a work item of the same project, then one of its steps or the whole item, for a step to wait on. */
 export function WaitOnPicker(props: PickerProps) {
-  const { stepTitle, issueId, projectId, projectName, search, listSteps, onPick, onClose } = props;
+  const { stepTitle, issueId, projectId, projectName, search, listSteps, onPick, onClose, searchRef } = props;
   const [query, setQuery] = useState("");
   const debounced = useDebounce(query, 300);
   const [items, setItems] = useState<TWaitOnTarget[]>([]);
@@ -195,6 +196,7 @@ export function WaitOnPicker(props: PickerProps) {
         <label className="flex h-11 items-center gap-2 rounded-md border border-subtle px-3 focus-within:border-accent-strong">
           <Search className="size-4 flex-shrink-0 text-tertiary" aria-hidden="true" />
           <input
+            ref={searchRef}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={onListKey}
@@ -304,10 +306,10 @@ export function WaitOnPicker(props: PickerProps) {
           {summary}
         </p>
         <div className="flex gap-2">
-          <Button size="xl" variant="secondary" className="flex-1 sm:flex-none" onClick={onClose}>
+          <Button size="xl" variant="secondary" className="h-11 flex-1 sm:flex-none" onClick={onClose}>
             Cancel
           </Button>
-          <Button size="xl" className="flex-1 sm:flex-none" disabled={!picked || saving} onClick={save}>
+          <Button size="xl" className="h-11 flex-1 sm:flex-none" disabled={!picked || saving} onClick={save}>
             Wait on this
           </Button>
         </div>
@@ -334,8 +336,17 @@ export const WaitOnModal = observer(function WaitOnModal({ workspaceSlug, ...pro
   const [listSteps] = useState(
     () => (target: TWaitOnTarget) => stepsService.list(workspaceSlug, target.project_id, target.id)
   );
+  const searchRef = useRef<HTMLInputElement>(null);
+  // on touch, leave the keyboard down until the search field is tapped
+  const [touch] = useState(() => window.matchMedia?.("(pointer: coarse)").matches ?? false);
   return (
-    <Dialog open onClose={props.onClose} aria-labelledby="wait-on-title" className="relative z-30">
+    <Dialog
+      open
+      onClose={props.onClose}
+      initialFocus={touch ? undefined : searchRef}
+      aria-labelledby="wait-on-title"
+      className="relative z-30"
+    >
       <div className="fixed inset-0 bg-backdrop" aria-hidden="true" />
       <div className="fixed inset-0 z-30 flex sm:items-center sm:justify-center sm:p-4">
         <Dialog.Panel
@@ -347,6 +358,7 @@ export const WaitOnModal = observer(function WaitOnModal({ workspaceSlug, ...pro
             projectName={getProjectById(projectId)?.name}
             search={search}
             listSteps={listSteps}
+            searchRef={searchRef}
           />
         </Dialog.Panel>
       </div>

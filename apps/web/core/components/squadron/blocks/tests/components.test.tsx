@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -190,6 +190,10 @@ describe("WaitOnPicker", () => {
     await screen.findByText("Release");
     await userEvent.click(save());
     expect(onPick).not.toHaveBeenCalled();
+    // touch targets of at least 44px
+    for (const name of ["Cancel", "Wait on this", "Close"]) {
+      expect(screen.getByRole("button", { name }).className).toMatch(/(^| )(h|size)-11( |$)/);
+    }
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await userEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalledTimes(2);
@@ -232,6 +236,13 @@ describe("WaitOnPicker", () => {
   });
 });
 
+// the dialog measures itself; jsdom has no ResizeObserver
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
 describe("WaitOnModal", () => {
   it("searches the waiting item's project only, full-screen on a phone and a capped dialog on desktop", async () => {
     mocks.searchIssues.mockReset().mockResolvedValue([target(2)]);
@@ -253,6 +264,42 @@ describe("WaitOnModal", () => {
     expect(panel.className).toMatch(/(^| )h-full( |$)/);
     expect(panel.className).toContain("sm:max-w-[560px]");
     expect(panel.className).toContain("600px");
+  });
+
+  const open = () =>
+    render(
+      <WaitOnModal
+        workspaceSlug="ws"
+        projectId="p1"
+        issueId="i1"
+        stepTitle="Build"
+        onPick={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+  it("starts in the search field with a mouse, so the arrows work at once", async () => {
+    mocks.searchIssues.mockReset().mockResolvedValue([target(2)]);
+    open();
+    await screen.findByText("item 2");
+    const input = screen.getByPlaceholderText("Search work items in Squad");
+    await vi.waitFor(() => expect(document.activeElement).toBe(input));
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText("Whole item")).toBeTruthy();
+  });
+
+  it("leaves the search field unfocused on touch, so the keyboard stays down", async () => {
+    mocks.searchIssues.mockReset().mockResolvedValue([target(2)]);
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+    try {
+      open();
+      await screen.findByText("item 2");
+      await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
+      expect(document.activeElement).not.toBe(screen.getByPlaceholderText("Search work items in Squad"));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
