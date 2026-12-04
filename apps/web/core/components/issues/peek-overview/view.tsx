@@ -17,7 +17,7 @@ import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import useKeypress from "@/hooks/use-keypress";
 import usePeekOverviewOutsideClickDetector from "@/hooks/use-peek-overview-outside-click";
 // squadron
-import { squadronDialogOpen } from "@/components/squadron/steps/apply-template";
+import { squadronDialogOpen } from "@/components/squadron/keep-peek";
 // local imports
 import type { TIssueOperations } from "../issue-detail";
 import { IssueActivity } from "../issue-detail/issue-activity";

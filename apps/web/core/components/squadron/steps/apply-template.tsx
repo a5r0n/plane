@@ -15,17 +15,12 @@ import { IssueDetailWidgetButton } from "@/components/issues/issue-detail-widget
 // hooks
 import { useMember } from "@/hooks/store/use-member";
 // local imports
+import { KEEP_PEEK } from "../keep-peek";
 import { drivingLines, roleLabel } from "./helpers";
 import type { TStepTemplate } from "./types";
 import { useSteps } from "./use-steps";
 
 type Ref = { workspaceSlug: string; projectId: string; issueId: string };
-
-/** Marks the open dialog so an item's peek stays open on clicks and Escape meant for it. */
-const KEEP_PEEK = "data-squadron-keep-peek";
-
-/** True while a squadron dialog is open over the page; the peek then leaves closing to it. */
-export const squadronDialogOpen = () => document.querySelector(`[${KEEP_PEEK}]`) !== null;
 
 type ModalProps = Ref & { isOpen: boolean; onClose: () => void };
 
