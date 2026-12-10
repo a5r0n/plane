@@ -164,7 +164,8 @@ export const StepsPanel = observer(function StepsPanel({ workspaceSlug, projectI
           }
         />
       )}
-      {!disabled && current && current.actor === viewer?.id && (
+      {/* hidden under the picker: the fixed bar would cover its footer on a phone */}
+      {!disabled && !waiting && current && current.actor === viewer?.id && (
         <YourTurnBar
           step={current}
           onFinish={(status, note) => void handlers.update(current.id, note ? { status, note } : { status })}
