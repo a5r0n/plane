@@ -72,6 +72,17 @@ describe("StepsPanel", () => {
     expect(screen.queryByText(/Your turn/)).toBeNull();
   });
 
+  it("hides the your-turn bar while Waits on… is open, so it can't cover the picker's footer", async () => {
+    state.store = storeWith([step({ title: "review", actor: "me" })]);
+    state.waitOn.mockResolvedValueOnce([]);
+    render(panel());
+    await userEvent.click(await screen.findByRole("button", { name: "Step actions" }));
+    await userEvent.click(screen.getByRole("button", { name: "Waits on…" }));
+    expect(screen.queryByText(/Your turn/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "pick for review" }));
+    expect(await screen.findByText("Your turn: review")).toBeTruthy();
+  });
+
   it("toasts the API's reason when a step that ends an open block can't be deleted", async () => {
     const error = { error: "these steps end open blocks; remove the blocks first: KEY-1 › Build waits on KEY-2" };
     state.store = storeWith([step({ title: "build" })], vi.fn().mockRejectedValue(error));
