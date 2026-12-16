@@ -4,7 +4,7 @@
 #   ./setup.sh    # creates apps/api/.env (and the other env files) from .env.example
 #
 # Usage:
-#   # Run the full suite (defaults to `pytest`):
+#   # Run the full suite (defaults to `pytest -n auto`, at most 8 workers):
 #   docker compose -f docker-compose-test.yml up --build --abort-on-container-exit --exit-code-from api-tests
 #
 #   # Run a subset by overriding the command:
@@ -100,7 +100,7 @@ services:
   api-tests:
     build:
       context: ./apps/api
-      dockerfile: Dockerfile.dev
+      dockerfile: Dockerfile.api # squadron: smaller than Dockerfile.dev, and CI already caches it
       args:
         DOCKER_BUILDKIT: 1
     networks:
@@ -146,7 +146,8 @@ services:
         mkdir -p plane/static-assets/collected-static
         exec "$@"
       - --
-    command: ["pytest"]
+    # squadron: parallel by default; at most 8 workers, as each takes one of Valkey's 16 databases
+    command: ["pytest", "-n", "auto", "--maxprocesses", "8"]
 
 networks:
   test_env:
