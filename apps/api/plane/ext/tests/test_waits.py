@@ -4,6 +4,7 @@
 
 import json
 import os
+import time
 from unittest import mock
 
 import pytest
@@ -117,6 +118,7 @@ def test_parse_refuses_a_bare_token():
         ("wait: ci pr", "not key=value"),
         ("wait: ci pr=#33", "doesn't match"),
         ("Wait: ci", "needs pr"),
+        ("wait: ci pr=33 head=main", "doesn't match"),
         ("wait: ci pr=https://github.com/acme/app/pull/33", "doesn't match"),
     ],
 )
@@ -325,6 +327,279 @@ class TestCi:
             ci(item, "passed")
         assert IssueActivity.objects.filter(issue=item, field="github", verb="ci").count() == 1
         assert path(item)[0].status == "pending"
+
+
+HEAD = [
+    {"title": "ci", "detail": f"wait: ci pr={PR}"},
+    {"title": "deliver", "detail": "Hand it over."},
+    {"title": "review"},
+]
+NEWER = "c" * 40
+
+
+def patch(client, issue, title, **body):
+    step = next(s for s in path(issue) if s.title == title)
+    return client.patch(steps_url(issue, f"{step.id}/"), body, format="json")
+
+
+def step_rows(issue):
+    return IssueActivity.objects.filter(issue=issue, field="step").count()
+
+
+@pytest.mark.contract
+@pytest.mark.django_db
+class TestHead:
+    """A `ci` wait counts only for the PR's current head."""
+
+    @pytest.fixture
+    def passed(self, client, item):
+        """The wait passed on OLD; deliver is current."""
+        set_path(client, item, HEAD)
+        ci(item, "passed", sha=OLD)
+        assert statuses(item)[:2] == [("ci", "done"), ("deliver", "pending")]
+        return item
+
+    def test_the_passed_head_is_stored_read_and_never_written_by_a_caller(self, client, passed):
+        [step, *_] = client.get(steps_url(passed)).json()
+        assert step["result"] == {"head": OLD}
+        assert patch(client, passed, "ci", result={"head": NEW}).json()["result"] == {"head": OLD}
+        response = client.post(steps_url(passed), {"title": "x", "result": {"head": NEW}}, format="json")
+        assert response.json()["result"] is None
+
+    def test_a_push_reopens_a_done_wait_and_only_the_new_heads_verdict_finishes_it(self, client, passed):
+        pushed(passed, sha=NEW)
+        step = path(passed)[0]
+        assert (step.status, step.note, step.result) == ("pending", "", None)
+        ci(passed, "passed", sha=OLD)
+        assert path(passed)[0].status == "pending"
+        ci(passed, "passed", sha=NEW)
+        step = path(passed)[0]
+        assert (step.status, step.result) == ("done", {"head": NEW})
+
+    def test_a_push_after_delivery_changes_nothing(self, client, passed):
+        assert patch(client, passed, "deliver", status="done", note=f"head: {OLD}").status_code == 200
+        before = step_rows(passed)
+        pushed(passed, sha=NEW)
+        ci(passed, "passed", sha=NEW)
+        assert statuses(passed) == [("ci", "done"), ("deliver", "done"), ("review", "pending")]
+        assert path(passed)[0].result == {"head": OLD} and step_rows(passed) == before
+
+    def test_a_wait_skipped_after_it_passed_stays_skipped(self, client, passed):
+        assert patch(client, passed, "ci", status="skipped").json()["result"] is None
+        pushed(passed, sha=NEW)
+        ci(passed, "passed", sha=NEW)
+        assert path(passed)[0].status == "skipped"
+        assert patch(client, passed, "deliver", status="done", note=f"head: {NEW}").status_code == 200
+        patch(client, passed, "deliver", status="pending")
+        assert statuses(passed)[:2] == [("ci", "skipped"), ("deliver", "pending")]
+
+    def test_late_and_repeated_events_change_nothing(self, client, item):
+        set_path(client, item, HEAD)
+        github(item, "pushed", pr=URL, head_sha=NEW, before=OLD)
+        ci(item, "passed", sha=NEW)
+        before = step_rows(item)
+        github(item, "pushed", pr=URL, head_sha=NEW, before=OLD)
+        ci(item, "passed", sha=NEW)
+        github(item, "pushed", pr=URL, head_sha=OLD, before="d" * 40)  # the push before, arriving last
+        ci(item, "passed", sha=OLD)
+        assert path(item)[0].result == {"head": NEW} and step_rows(item) == before
+
+    def test_a_repeated_push_keeps_a_failed_wait(self, client, item):
+        set_path(client, item, HEAD)
+        pushed(item, sha=NEW)
+        ci(item, "failed", sha=NEW, failed=["test"])
+        before = step_rows(item)
+        pushed(item, sha=NEW)
+        assert path(item)[0].status == "failed" and step_rows(item) == before
+
+    def test_a_repeated_push_keeps_a_failure_that_landed_before_it(self, client, item):
+        set_path(client, item, HEAD)
+        ci(item, "failed", sha=NEW, failed=["test"])
+        pushed(item, sha=NEW)
+        assert path(item)[0].status == "failed"
+        before = step_rows(item)
+        pushed(item, sha=NEW)
+        assert path(item)[0].status == "failed" and step_rows(item) == before
+
+    def test_a_repeated_push_keeps_a_wait_failed_by_hand(self, client, item):
+        set_path(client, item, HEAD)
+        pushed(item, sha=NEW)
+        patch(client, item, "ci", status="failed", note="stopped")
+        pushed(item, sha=NEW)
+        assert (path(item)[0].status, path(item)[0].note) == ("failed", "stopped")
+
+    def test_a_named_head_whose_push_is_written_late_still_ends_on_the_newest(self, client, item):
+        set_path(client, item, [{"title": "ci", "detail": f"wait: ci pr={PR} head={NEW}"}, *HEAD[1:]])
+        github(item, "pushed", pr=URL, head_sha=NEWER, before=NEW, received=3)
+        ci(item, "passed", sha=NEWER)
+        assert path(item)[0].status == "pending"  # NEW isn't seen yet
+        github(item, "pushed", pr=URL, head_sha=OLD, before="d" * 40, received=1)
+        github(item, "pushed", pr=URL, head_sha=NEW, before=OLD, received=2)
+        assert path(item)[0].result == {"head": NEWER}
+        ci(item, "passed", sha=NEW)
+        assert path(item)[0].result == {"head": NEWER}
+
+    @pytest.mark.parametrize("verdict, failed", [("passed", ()), ("failed", ["test"])])
+    def test_older_pushes_written_after_the_verdict_leave_it_standing(self, client, item, verdict, failed):
+        came = time.time()
+        set_path(client, item, HEAD)
+        ci(item, verdict, sha=NEW, failed=failed)
+        step, before = path(item)[0], step_rows(item)
+        for n, (sha, prior) in enumerate([(NEWER, "d" * 40), (OLD, NEWER), (NEW, OLD)]):
+            github(item, "pushed", pr=URL, head_sha=sha, before=prior, received=came - 30 + n)
+            now = path(item)[0]
+            assert (now.status, now.note, now.result) == (step.status, step.note, step.result)
+        assert step_rows(item) == before
+
+    def test_a_verdict_counts_by_when_the_push_before_came(self, client, item):
+        came = time.time()
+        set_path(client, item, HEAD)
+        ci(item, "passed", sha=NEW)
+        github(item, "pushed", pr=URL, head_sha=OLD, before="d" * 40, received=came - 30)
+        patch(client, item, "ci", status="pending")
+        assert path(item)[0].status == "pending"  # only the older push is in
+        github(item, "pushed", pr=URL, head_sha=NEW, before=OLD, received=came - 29)
+        assert path(item)[0].result == {"head": NEW}
+
+    def test_late_pushes_that_start_from_the_passed_head_reopen_it(self, client, item):
+        came = time.time()
+        set_path(client, item, HEAD)
+        ci(item, "passed", sha=OLD)
+        patch(client, item, "deliver", status="done")
+        github(item, "pushed", pr=URL, head_sha=NEW, before=OLD, received=came - 30)
+        github(item, "pushed", pr=URL, head_sha=NEWER, before=NEW, received=came - 29)
+        patch(client, item, "deliver", status="pending")
+        assert path(item)[0].status == "pending"
+
+    def test_a_dropped_late_push_still_shows_the_passed_head_was_left(self, client, item):
+        came = time.time()
+        set_path(client, item, HEAD)
+        ci(item, "passed", sha=OLD)
+        github(item, "pushed", pr=URL, head_sha=NEWER, before=NEW, received=came - 29)
+        github(item, "pushed", pr=URL, head_sha=NEW, before=OLD, received=came - 30)
+        assert path(item)[0].status == "pending"
+
+    def test_a_newer_push_reopens_even_when_the_one_between_was_missed(self, client, passed):
+        github(passed, "pushed", pr=URL, head_sha=NEWER, before=NEW, received=time.time())
+        assert path(passed)[0].status == "pending"
+
+    def test_a_type_with_no_head_resets_a_failed_wait(self, client, item, tmp_path, monkeypatch):
+        spec = {"field": "github", "done": {"verb": "ok"}, "failed": {"verb": "bad"}, "reset": {"verb": "again"}}
+        (tmp_path / "types.json").write_text(json.dumps({"deploy": spec}))
+        monkeypatch.setenv(config.ENV, str(tmp_path / "types.json"))
+        set_path(client, item, [{"title": "deploy", "detail": "wait: deploy"}, {"title": "next"}])
+        github(item, "bad")
+        assert path(item)[0].status == "failed"
+        github(item, "again")
+        assert path(item)[0].status == "pending"
+
+    @pytest.mark.parametrize("gap, newest", [(1, NEWER), (60, NEW)])
+    def test_the_next_push_stamped_just_before_the_last_one_counts(self, client, item, gap, newest):
+        came = time.time()
+        set_path(client, item, HEAD)
+        github(item, "pushed", pr=URL, head_sha=NEW, before=OLD, received=came)
+        ci(item, "passed", sha=NEW)
+        github(item, "pushed", pr=URL, head_sha=NEWER, before=NEW, received=came - gap)
+        assert path(item)[0].status == ("pending" if newest == NEWER else "done")
+        ci(item, "passed", sha=NEWER)
+        assert path(item)[0].result == {"head": newest}
+
+    def test_a_skipped_step_between_the_wait_and_the_next_is_passed_over(self, client, item):
+        set_path(client, item, [HEAD[0], {"title": "extra", "status": "skipped"}, *HEAD[1:]])
+        ci(item, "passed", sha=OLD)
+        response = patch(client, item, "deliver", status="done", note=f"head: {NEW}")
+        assert response.status_code == status.HTTP_409_CONFLICT and OLD in response.json()["error"]
+        pushed(item, sha=NEW)
+        assert statuses(item)[:3] == [("ci", "pending"), ("extra", "skipped"), ("deliver", "pending")]
+
+    def test_a_verdict_that_lands_before_its_push_still_decides(self, client, item):
+        set_path(client, item, HEAD)
+        ci(item, "failed", sha=OLD, failed=["test"])
+        pushed(item, sha=OLD)
+        github(item, "ci", pr=URL, head_sha=NEW, verdict="passed", failed=[])
+        pushed(item, sha=NEW)
+        assert (path(item)[0].status, path(item)[0].result) == ("done", {"head": NEW})
+
+    def test_a_push_back_to_a_passed_head_needs_a_new_verdict(self, client, passed):
+        pushed(passed, sha=NEW)
+        github(passed, "pushed", pr=URL, head_sha=OLD, before=NEW)
+        assert path(passed)[0].status == "pending"
+        ci(passed, "passed", sha=OLD)
+        assert path(passed)[0].result == {"head": OLD}
+
+    def test_a_reset_naming_the_new_head_waits_for_its_events(self, client, passed):
+        patch(client, passed, "ci", status="pending", detail=f"wait: ci pr={PR} head={NEW[:10]}")
+        assert path(passed)[0].status == "pending"
+        ci(passed, "failed", sha=OLD, failed=["late"])
+        ci(passed, "passed", sha=OLD)
+        assert path(passed)[0].status == "pending"
+        pushed(passed, sha=NEW)
+        assert path(passed)[0].status == "pending"
+        ci(passed, "passed", sha=NEW)
+        assert path(passed)[0].result == {"head": NEW}
+
+    def test_a_named_head_pushed_over_waits_for_the_newest(self, client, passed):
+        patch(client, passed, "ci", status="pending", detail=f"wait: ci pr={PR} head={NEW}")
+        pushed(passed, sha=NEW)
+        github(passed, "pushed", pr=URL, head_sha=NEWER, before=NEW)
+        ci(passed, "passed", sha=NEW)
+        assert path(passed)[0].status == "pending"
+        ci(passed, "passed", sha=NEWER)
+        assert path(passed)[0].result == {"head": NEWER}
+
+    def test_a_reset_with_no_named_head_is_reopened_by_the_push(self, client, passed):
+        patch(client, passed, "ci", status="pending")
+        assert path(passed)[0].status == "done"  # the push event isn't in yet
+        pushed(passed, sha=NEW)
+        assert path(passed)[0].status == "pending"
+
+    def test_redelivery_checks_the_wait_again(self, client, passed):
+        patch(client, passed, "deliver", status="done", note=f"head: {OLD}")
+        pushed(passed, sha=NEW)
+        patch(client, passed, "deliver", status="pending")
+        assert statuses(passed)[:2] == [("ci", "pending"), ("deliver", "pending")]
+        ci(passed, "passed", sha=NEW)
+        assert patch(client, passed, "deliver", status="done", note=f"head: {NEW}").status_code == 200
+        pushed(passed, sha=NEWER)
+        ci(passed, "passed", sha=NEWER)
+        patch(client, passed, "deliver", status="pending")
+        assert statuses(passed)[:2] == [("ci", "done"), ("deliver", "pending")]  # already green
+        assert path(passed)[0].result == {"head": NEWER}
+
+    def test_deliver_is_refused_on_another_head_by_every_write(self, client, passed):
+        steps = path(passed)
+        deliver = next(s for s in steps if s.title == "deliver")
+        note = f"Done.\nhead: {NEW}"
+        deliver.detail = "actions: Go=done+note"
+        deliver.save()
+        entries = [{"id": str(s.id)} | ({"status": "done", "note": note} if s == deliver else {}) for s in steps]
+        before = step_rows(passed)
+        for response in (
+            patch(client, passed, "deliver", status="done", note=note),
+            patch(client, passed, "deliver", action="Go", note=note),
+            set_path(client, passed, entries),
+            client.post(
+                steps_url(passed), {"title": "new", "status": "done", "note": note, "position": 1}, format="json"
+            ),
+        ):
+            assert response.status_code == status.HTTP_409_CONFLICT
+            assert OLD in response.json()["error"] and NEW in response.json()["error"]
+        deliver.refresh_from_db()
+        assert (deliver.status, deliver.note, step_rows(passed)) == ("pending", "", before)
+        assert len(path(passed)) == len(steps)
+
+    @pytest.mark.parametrize("note", [f"head: {OLD}", f"head: {OLD[:7]}", "no commit named"])
+    def test_deliver_is_taken_on_the_passed_head_or_with_none_named(self, client, passed, note):
+        assert patch(client, passed, "deliver", status="done", note=note).status_code == 200
+
+    def test_deliver_waits_for_an_open_wait_but_not_for_one_finished_by_hand(self, client, item):
+        set_path(client, item, HEAD)
+        response = patch(client, item, "deliver", status="done", note=f"head: {NEW}")
+        assert response.status_code == status.HTTP_409_CONFLICT and "hasn't passed" in response.json()["error"]
+        patch(client, item, "ci", status="done")
+        pushed(item, sha=NEW)
+        assert path(item)[0].status == "done"
+        assert patch(client, item, "deliver", status="done", note=f"head: {NEW}").status_code == 200
 
 
 # the children plug-in

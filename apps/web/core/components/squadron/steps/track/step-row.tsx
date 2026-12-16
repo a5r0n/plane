@@ -8,6 +8,7 @@ import { useState } from "react";
 import { Check, Circle, Clock, SkipForward, X } from "lucide-react";
 import { cn } from "@plane/utils";
 import { formatWhen } from "../helpers";
+import { plainDetail } from "../plain";
 import type { TStep, TStepStatus } from "../types";
 import { StepActor } from "./actor";
 import type { TActor } from "./types";
@@ -24,6 +25,7 @@ type Props = { step: TStep; actor?: TActor; held?: boolean; menu?: React.ReactNo
 /** One line per step; tap the title for its detail and note. */
 export function StepRow({ step, actor, held, menu, blocks }: Props) {
   const [open, setOpen] = useState(false);
+  const detail = plainDetail(step.detail);
   const closed = step.status === "done" || step.status === "skipped";
   return (
     <div className="flex flex-col rounded-md px-2 hover:bg-layer-transparent-hover">
@@ -47,9 +49,9 @@ export function StepRow({ step, actor, held, menu, blocks }: Props) {
         {menu}
       </div>
       {blocks && <div className="pb-2 pl-6">{blocks}</div>}
-      {open && (step.detail || step.note) && (
+      {open && (detail || step.note) && (
         <div className="pb-2 pl-6 text-13 whitespace-pre-wrap text-secondary">
-          {step.detail}
+          {detail}
           {step.note && <div className="mt-1 text-tertiary">Note: {step.note}</div>}
         </div>
       )}

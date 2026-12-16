@@ -291,6 +291,20 @@ class TestActions:
         data = client.get(url, {"fields": "current_step"}).data
         assert [a["label"] for a in data["current_step"]["actions"]] == ["Approve", "Request changes"]
 
+    def test_a_read_carries_the_whole_detail_and_its_effects(self, client, item, create_user, agent, people):
+        detail = f"Merge it.\non done: assign=next\non failed: comment assign={agent.id}"
+        body = {"title": "Merge", "actor": str(create_user.id), "detail": detail}
+        data = client.post(steps_url(item), body, format="json").data
+        assert data["detail"] == detail
+        assert data["effects"] == {
+            "done": [{"effect": "assign", "value": "next"}],
+            "failed": [{"effect": "comment", "value": None}, {"effect": "assign", "value": str(agent.id)}],
+        }
+        mine = client.post(steps_url(item), {"title": "Approve", "actor": str(create_user.id)}, format="json").data
+        assert {"effect": "assign", "value": "next"} in mine["effects"]["done"]  # the person defaults
+        theirs = client.post(steps_url(item), {"title": "Build", "actor": str(agent.id)}, format="json").data
+        assert theirs["effects"] == {"done": [], "failed": []}
+
     def test_unknown_button_and_missing_note(self, client, item, create_user, agent, people):
         step = approval_path(client, item, create_user, agent)[1]
         response = press(client, item, step, action="Merge")

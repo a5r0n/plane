@@ -16,7 +16,7 @@ from django.utils import timezone
 from plane.db.models import IssueActivity, IssueComment, IssueLink, Notification
 from plane.ext.github import cache, tasks, views
 from plane.ext.github.ci import DIDNT_RUN, FAILED_VERDICT, PASSED
-from plane.ext.models import ActivityProvenance
+from plane.ext.models import ActivityProvenance, WorkItemStep
 from plane.ext.tests.conftest import make_issue
 from plane.settings.redis import redis_instance
 
@@ -665,6 +665,50 @@ def test_a_run_that_completes_before_the_link_is_written_once_linked(env, issue,
     assert scheduled["ci"]
     settle(issue)
     assert verdicts(issue) == [PASSED]
+
+
+@pytest.mark.django_db
+def test_pushes_parked_before_the_link_dont_move_a_ci_wait_off_the_newest_head(env, issue, scheduled):
+    first, second, newest = "b" * 40, "c" * 40, SHA
+    place = {"issue": issue, "project": issue.project, "workspace": issue.workspace}
+    wait = WorkItemStep.objects.create(title="ci", detail=f"wait: ci pr={PR}", sort_order=1, **place)
+    WorkItemStep.objects.create(title="deliver", sort_order=2, **place)
+    deliver("pull_request", pr_event("synchronize", before="d" * 40, head={"sha": first}))
+    deliver("pull_request", pr_event("synchronize", before=first, head={"sha": second}))
+    IssueLink.objects.create(issue=issue, project=issue.project, workspace=issue.workspace, url=URL)
+    deliver("pull_request", pr_event("synchronize", before=second, head={"sha": newest}))
+    ci_run(("test", "success"))
+    settle(issue)
+    wait.refresh_from_db()
+    assert (wait.status, wait.result) == ("done", {"head": newest})
+    tasks.github_retry(REPO.lower(), f"pr:{PR}")  # writes both older pushes after the newest
+    assert [json.loads(r.new_value)["head_sha"] for r in rows(issue, verb="pushed")] == [newest, first, second]
+    deliver("workflow_run", run_event("completed", "success", run_id=2, sha=second))
+    IssueActivity.objects.filter(issue=issue, field="github").update(created_at=F("created_at") - timedelta(minutes=1))
+    tasks.github_ci(str(issue.project_id), str(issue.id), URL, second)
+    assert verdicts(issue) == [PASSED, PASSED]
+    wait.refresh_from_db()
+    assert (wait.status, wait.result) == ("done", {"head": newest})
+
+
+@pytest.mark.django_db
+def test_parked_pushes_written_after_the_verdict_leave_a_ci_wait_done(env, issue, scheduled):
+    first = "b" * 40
+    place = {"issue": issue, "project": issue.project, "workspace": issue.workspace}
+    wait = WorkItemStep.objects.create(title="ci", detail=f"wait: ci pr={PR}", sort_order=1, **place)
+    WorkItemStep.objects.create(title="deliver", sort_order=2, **place)
+    deliver("pull_request", pr_event("synchronize", before="d" * 40, head={"sha": first}))
+    deliver("pull_request", pr_event("synchronize", before=first, head={"sha": SHA}))
+    IssueLink.objects.create(url=URL, **place)
+    ci_run(("test", "success"))
+    settle(issue)
+    steps = IssueActivity.objects.filter(issue=issue, field="step")
+    before = steps.count()
+    tasks.github_retry(REPO.lower(), f"pr:{PR}")
+    assert [json.loads(r.new_value)["head_sha"] for r in rows(issue, verb="pushed")] == [first, SHA]
+    wait.refresh_from_db()
+    assert (wait.status, wait.result) == ("done", {"head": SHA})
+    assert steps.count() == before  # never reopened on the way
 
 
 @pytest.mark.django_db
