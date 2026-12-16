@@ -29,6 +29,10 @@ DOC_FORMS = {
 _DOCS = {form: re.compile(pattern) for form, pattern in DOC_FORMS.items()}
 _FILE = re.compile(rf"repo:(?P<name>{NAME}):(?P<path>[^#\x00]+)(?:#(?P<heading>[^\x00]+))?", re.DOTALL)
 _KEY = re.compile(KEY)
+_FORMS = "|".join(re.sub(r"\?P<\w+>", "?:", form.replace(PROJECT, r"\w+")) for form in DOC_FORMS.values())
+_ENTRY = re.compile(rf"(?<![\w/:#.-])(?:{_FORMS})#{KEY}(?!\w)")  # in running text, and not inside a URL or a path
+_BULLET = re.compile(r"\s*(?:(?:[-*+•]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?[`*_\[(]*")
+_NEXT = re.compile(r"[`*_\])]*\s*,\s*[`*_\[(]*")
 
 
 class AddressError(ValueError):
@@ -92,6 +96,23 @@ def parse(text):
                 parts["number"] = int(parts["number"])
             return Address(form, key=key or None, **parts)
     raise AddressError(f"{text!r} is not a knowledge address")
+
+
+def find(text):
+    """The entry addresses a text names, each once, in order."""
+    return [parse(found) for found in dict.fromkeys(_ENTRY.findall(text))]
+
+
+def listed(text):
+    """The entry addresses a text lists: those a line starts with, after a bullet. A sentence lists none."""
+    out = []
+    for line in text.splitlines():
+        found = _ENTRY.match(line, _BULLET.match(line).end())
+        while found:
+            out.append(found[0])
+            more = _NEXT.match(line, found.end())
+            found = more and _ENTRY.match(line, more.end())
+    return [parse(address) for address in dict.fromkeys(out)]
 
 
 def covering(path):

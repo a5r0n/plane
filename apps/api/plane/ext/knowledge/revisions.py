@@ -12,7 +12,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from plane.db.models import Issue, IssueActivity, Project
-from plane.ext.knowledge import approvals, causes, identities, levels, operations
+from plane.ext.knowledge import approvals, causes, confirming, identities, levels, operations
 from plane.ext.knowledge.access import Reader
 from plane.ext.knowledge.addresses import AddressError, parse
 from plane.ext.knowledge.models import Entry, Revision
@@ -145,6 +145,10 @@ def propose(request, reader, writer, workspace, body):
         if applies:
             transaction.savepoint_commit(trial)
             _applied(revision, edit, done, decider)
+            if identities.is_owner(request.user.id):
+                confirming.touched(edit)
+            elif decider is not None:
+                confirming.written(edit, done)
         else:
             transaction.savepoint_rollback(trial)
             for op in done:
@@ -243,6 +247,8 @@ def _apply(revision, writer, decider, as_owner, actor_id, request=None):
             return False
     transaction.savepoint_commit(trial)
     _applied(revision, edit, done, decider)
+    if as_owner:
+        confirming.touched(edit)
     reached = edit.reached_before | edit.reach()
     revision.save()
     revision.projects.set(reached)

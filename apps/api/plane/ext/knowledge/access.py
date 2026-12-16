@@ -117,6 +117,18 @@ class Reader:
     def _issue(address):
         return {"issue__project__identifier": address.project, "issue__sequence_id": address.number}
 
+    def entries_at(self, addresses):
+        """The readable entries at these entry addresses, whatever their status."""
+        docs = {}
+        for address in addresses:
+            docs.setdefault(address.doc, []).append(address)
+        found = []
+        for group in docs.values():
+            doc = self.doc_at(group[0])
+            if doc:
+                found += Entry.objects.filter(doc=doc, key__in=[address.key for address in group])
+        return found
+
     def entry_at(self, address):
         doc = self.doc_at(address)
         return doc and self.entries().filter(doc=doc, key=address.key).first()

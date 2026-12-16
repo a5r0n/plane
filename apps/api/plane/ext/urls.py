@@ -9,6 +9,16 @@ from plane.ext.epics.urls import epic_patterns
 from plane.ext.feed import WorkspaceActivityFeedEndpoint
 from plane.ext.github.views import webhook as github_webhook
 from plane.ext.history import HistoryEndpoint
+from plane.ext.knowledge.confirm_views import (
+    CitedByEndpoint,
+    ConfirmEndpoint,
+    LocalMarkEndpoint,
+    SessionCitedByEndpoint,
+    SessionConfirmEndpoint,
+    SessionLocalMarkEndpoint,
+    SessionUnconfirmEndpoint,
+    UnconfirmEndpoint,
+)
 from plane.ext.knowledge.views import (
     DocEndpoint,
     EntryEndpoint,
@@ -229,6 +239,16 @@ urlpatterns = [
     path(KNOWLEDGE + "entries/", SessionEntryEndpoint.as_view(), name="squadron-session-knowledge-entries"),
     path("v1/" + KNOWLEDGE + "levels/", LevelsEndpoint.as_view(), name="squadron-knowledge-levels"),
     path(KNOWLEDGE + "levels/", SessionLevelsEndpoint.as_view(), name="squadron-session-knowledge-levels"),
+    *(
+        path(prefix + KNOWLEDGE + name + "/", view.as_view(), name=f"squadron-{label}knowledge-{name}")
+        for name, v1, session in (
+            ("cited-by", CitedByEndpoint, SessionCitedByEndpoint),
+            ("confirm", ConfirmEndpoint, SessionConfirmEndpoint),
+            ("unconfirm", UnconfirmEndpoint, SessionUnconfirmEndpoint),
+            ("local-marks", LocalMarkEndpoint, SessionLocalMarkEndpoint),
+        )
+        for prefix, label, view in (("v1/", "", v1), ("", "session-", session))
+    ),
     *(
         path(prefix + KNOWLEDGE + "revisions/" + tail, view.as_view(), name=f"squadron-{name}")
         for prefix, tail, view, name in (
