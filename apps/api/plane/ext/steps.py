@@ -50,24 +50,38 @@ class StepSerializer(serializers.ModelSerializer):
             "note",
             "sort_order",
             "not_before",
+            "result",
             "created_at",
             "updated_at",
             "created_by",
             "updated_by",
         )
-        read_only_fields = ("id", "issue", "sort_order", "created_at", "updated_at", "created_by", "updated_by")
+        read_only_fields = (
+            "id",
+            "issue",
+            "sort_order",
+            "result",
+            "created_at",
+            "updated_at",
+            "created_by",
+            "updated_by",
+        )
 
 
 class StepReadSerializer(StepSerializer):
-    """A step as callers read it: with its buttons, the defaults applied."""
+    """A step as callers read it: with its buttons and outcome effects, the defaults applied."""
 
     actions = serializers.SerializerMethodField()
+    effects = serializers.SerializerMethodField()
 
     class Meta(StepSerializer.Meta):
-        fields = StepSerializer.Meta.fields + ("actions",)
+        fields = StepSerializer.Meta.fields + ("actions", "effects")
 
     def get_actions(self, step):
         return effects.actions_of(step.detail, step.actor_id)
+
+    def get_effects(self, step):
+        return effects.effects_of(step.detail, step.actor_id)
 
 
 class StepInputSerializer(serializers.ModelSerializer):
@@ -194,6 +208,8 @@ def mark_steps(response):
 
 
 def apply_fields(step, data):
+    if data.get("status", step.status) != step.status:
+        step.result = None  # it belongs to the finish it came from
     for field, value in data.items():
         if field == "actor":
             step.actor_id = value
@@ -291,6 +307,13 @@ def write_step(issue, step, data, actor_id, agent):
     citations.on_activity([activity])  # not confirming: whoever ended a wait approved nothing
 
 
+def _mismatch(issue, steps, old):
+    """Why a step this write moved to done can't be, from the commit in its note; None when it can."""
+    before = {step["id"]: step["status"] for step in old}
+    done = {str(step.id) for step in steps if step.status == "done" and before.get(str(step.id)) != "done"}
+    return waits.head_mismatch(issue.id, done) if done else None
+
+
 def _error(message, code=status.HTTP_400_BAD_REQUEST):
     return Response({"error": message}, status=code)
 
@@ -341,6 +364,9 @@ class StepListCreateEndpoint(StepBase):
         loop = blocks.path_loop(issue.id)
         if loop:
             return _refuse(loop)
+        mismatch = _mismatch(issue, [step], [])
+        if mismatch:
+            return _refuse(mismatch, status.HTTP_409_CONFLICT)
         step.refresh_from_db()
         new = step_data(step)
         record(request, issue, "created", f"added step {step.title!r}", None, new, step_id=str(step.id))
@@ -391,6 +417,9 @@ class StepDetailEndpoint(StepBase):
         old = step_data(step)
         apply_fields(step, data)
         step.save()
+        mismatch = _mismatch(issue, [step], [old])
+        if mismatch:
+            return _refuse(mismatch, status.HTTP_409_CONFLICT)
         new = step_data(step)
         changed = [key for key in StepInputSerializer.Meta.fields if old.get(key) != new.get(key)]
         if changed:
@@ -492,6 +521,9 @@ class StepSetPathEndpoint(StepBase):
         loop = blocks.path_loop(issue.id)
         if loop:
             return _refuse(loop)
+        mismatch = _mismatch(issue, steps, old)
+        if mismatch:
+            return _refuse(mismatch, status.HTTP_409_CONFLICT)
         new = path_data(issue_id)
         if not same_path(old, new):
             record(request, issue, "updated", f"set the path ({len(new)} steps)", old, new)

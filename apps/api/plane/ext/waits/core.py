@@ -18,6 +18,7 @@ WAIT_RE = re.compile(r"^[ \t]*(wait):[ \t]*([\w-]+)([^\n]*)$", re.M | re.I)  # o
 PARAM_RE = re.compile(r"^([A-Za-z_][\w-]*)=(\S+)$")
 SCAN = 500  # newest rows of the type's field looked at per decision
 DONE, FAILED, RESET = "done", "failed", "reset"
+HEAD_RE = re.compile(r"^[ \t]*head:[ \t]*`?([0-9a-f]{7,40})\b", re.M | re.I)  # a delivery note's commit
 
 
 class WaitError(ValueError):
@@ -61,12 +62,12 @@ def validate(detail):
     missing = [p for p in types[name] if p not in params]
     if missing:
         raise WaitError(f"wait: {name} needs {', '.join(missing)}")
-    extra = [p for p in params if p not in types[name]]
+    spec = {} if name in PLUGINS else config.types().get(name, {})  # a plug-in's name is never configured
+    extra = [p for p in params if p not in types[name] and p not in spec.get("optional", ())]
     if extra:
         raise WaitError(f"wait: {name} takes no {', '.join(extra)}")
-    spec = {} if name in PLUGINS else config.types().get(name, {})  # a plug-in's name is never configured
     for key, pattern in spec.get("match", {}).items():
-        if not re.fullmatch(pattern, params[key]):
+        if key in params and not re.fullmatch(pattern, params[key]):
             raise WaitError(f"wait: {name} {key}={params[key]} doesn't match {pattern}")
 
 
@@ -127,27 +128,67 @@ def note(spec, outcome, row):
         return row.comment or ""
 
 
-def decide(spec, issue_id, params):
-    """(DONE or FAILED, row) from the newest rows back to the last reset, or None."""
-    from plane.db.models import IssueActivity
+class Events:
+    """The rows that speak for one wait, oldest first: its verdicts, and the resets that moved its head."""
 
-    verbs = {spec[o]["verb"] for o in (DONE, FAILED, RESET) if spec.get(o)}
-    rows = (
-        IssueActivity.objects.filter(issue_id=issue_id, field=spec["field"], verb__in=verbs)
-        .only("id", "issue_id", "field", "verb", "new_value", "comment", "actor_id", "created_at")
-        .order_by("-created_at")[:SCAN]
-    )
-    candidates, same = [], spec.get("same")
-    for row in rows:
-        outcome = classify(spec, row, params)
-        if outcome in (DONE, FAILED):
-            if not same:
+    def __init__(self, spec, issue_id, params):
+        from plane.db.models import IssueActivity
+
+        self.same = spec.get("same")
+        self.pin = params.get(spec["since"]) if spec.get("since") else None
+        self.seen, self.verdicts, self.moves = set(), [], []
+        verbs = {spec[o]["verb"] for o in (DONE, FAILED, RESET) if spec.get(o)}
+        rows = (
+            IssueActivity.objects.filter(issue_id=issue_id, field=spec["field"], verb__in=verbs)
+            .only("id", "issue_id", "field", "verb", "new_value", "comment", "actor_id", "created_at")
+            .order_by("-created_at")[:SCAN]
+        )
+        for index, row in enumerate(reversed(rows)):
+            outcome = classify(spec, row, params)
+            if outcome is None:
+                continue
+            value = _value(row) or {}
+            head = value.get(self.same) if self.same else None
+            self.seen.add(str(head or ""))
+            if outcome in (DONE, FAILED):
+                self.verdicts.append((index, outcome, row, head))
+            else:
+                self._move(index, row, head, value.get(spec.get("prior")))
+
+    def _move(self, index, row, head, prior):
+        if self.same and self.moves:
+            _, _, last, last_prior = self.moves[-1]
+            if head == last:  # a repeat
+                return
+            if head == last_prior and prior != last:  # a late event for the head the last one replaced
+                return
+        self.moves.append((index, row, head, prior))
+
+    @property
+    def head(self):
+        """The newest head a reset moved to, or None."""
+        return self.moves[-1][2] if self.moves else None
+
+    def moved_by(self, row):
+        return bool(self.moves) and self.moves[-1][1].id == row.id
+
+    def decide(self):
+        """(DONE or FAILED, row) for the newest head, or None."""
+        if self.pin and not any(head.startswith(self.pin) for head in self.seen):
+            return None  # the named commit's events aren't in yet
+        # a verdict may land before its own push, so it counts from the last move to another head on
+        others = self.moves[:-1] if self.same else self.moves
+        since = others[-1][0] if others else -1
+        for index, outcome, row, head in reversed(self.verdicts):
+            if index <= since:
+                break
+            if not self.same or self.head is None or head == self.head:
                 return outcome, row
-            candidates.append((outcome, row))
-        elif outcome == RESET:  # with `same`, only a verdict for the pushed head counts
-            head = (_value(row) or {}).get(same)
-            return next(((o, r) for o, r in candidates if (_value(r) or {}).get(same) == head), None)
-    return candidates[0] if candidates else None
+        return None
+
+
+def decide(spec, issue_id, params):
+    return Events(spec, issue_id, params).decide()
 
 
 def _current(issue_id):
@@ -167,10 +208,57 @@ def _wait_of(step):
         return None
 
 
-def _finish(issue, step, status, text, actor_id, name):
+def _finish(issue, step, status, text, actor_id, name, result=None):
     from plane.ext.steps import write_step
 
-    write_step(issue, step, {"status": status, "note": text}, actor_id, f"wait:{name}")
+    data = {"status": status, "note": text, "result": result}
+    write_step(issue, step, data, actor_id, f"wait:{name}")
+
+
+def _headed(step):
+    """(name, spec, params) when the step waits on a type whose verdicts are for one head, else None."""
+    name, params = _wait_of(step) or (None, None)
+    spec = None if name in PLUGINS else config.types().get(name)
+    return (name, spec, params) if spec and spec.get("same") else None
+
+
+def _path(issue_id):
+    from plane.ext.models import WorkItemStep
+
+    path = WorkItemStep.objects.filter(issue_id=issue_id).order_by(*WorkItemStep.ORDER)
+    return [step for step in path if step.status != "skipped"]
+
+
+def reopen(issue, actor_id):
+    """Set a done wait back to pending when its head has moved on and the step after it is still open."""
+    path = _path(issue.id)
+    for step, after in zip(path, path[1:]):
+        passed = (step.result or {}).get("head")  # set only when Plane finished it
+        if step.status != DONE or not passed or after.status not in after.OPEN:
+            continue
+        wait = _headed(step)
+        if not wait:
+            continue
+        name, spec, params = wait
+        head = Events(spec, issue.id, params).head
+        if head and head != passed:
+            _finish(issue, step, "pending", "", actor_id, name)
+
+
+def head_mismatch(issue_id, step_ids):
+    """Why one of these steps can't be done: its note's `head:` isn't the commit the wait before it passed on."""
+    path = _path(issue_id)
+    for wait, step in zip(path, path[1:]):
+        named = HEAD_RE.search(step.note or "") if str(step.id) in step_ids else None
+        if not named or not _headed(wait):
+            continue
+        sha = named.group(1).lower()
+        if wait.status in wait.OPEN:
+            return f"{step.title!r} can't be done at {sha}: {wait.title!r} before it hasn't passed. Finish or skip it."
+        passed = (wait.result or {}).get("head")
+        if passed and not passed.startswith(sha):
+            return f"{step.title!r} can't be done at {sha}: {wait.title!r} before it passed on {passed}"
+    return None
 
 
 def evaluate(issue_id, actor_id, row=None):
@@ -181,6 +269,7 @@ def evaluate(issue_id, actor_id, row=None):
     if issue is None:
         return
     types = config.types()
+    reopen(issue, actor_id)
     for _ in range(100):  # one pass per step finished; a path is never this long
         step = _current(issue_id)
         wait = step and _wait_of(step)
@@ -200,20 +289,24 @@ def evaluate(issue_id, actor_id, row=None):
         kind = classify(spec, row, params) if row is not None else None
         if step.status != "pending" and kind is None:
             return
-        found = decide(spec, issue_id, params)
+        events = Events(spec, issue_id, params)
+        found = events.decide()
+        outcome, source = found or (None, None)
+        text = note(spec, outcome, source) if found else ""
+        if step.status == outcome and step.note == text:
+            return
         if step.status != "pending":  # a failure moves only for a push or for this row's own verdict
-            if kind == RESET and found is None:
+            if kind == RESET and events.moved_by(row):
                 _finish(issue, step, "pending", "", actor_id, name)
-                return
-            if found is None or found[1].id != row.id:
+                row = None
+                continue
+            if found is None or source.id != row.id:
                 return
         if found is None:
             return
-        outcome, source = found
-        text = note(spec, outcome, source)
-        if step.status == outcome and step.note == text:
-            return
-        _finish(issue, step, outcome, text, actor_id, name)
+        head = (_value(source) or {}).get(events.same) if events.same else None
+        result = {"head": head} if outcome == DONE and head else None
+        _finish(issue, step, outcome, text, actor_id, name, result)
         if outcome != DONE:
             return
         row = None

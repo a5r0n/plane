@@ -8,6 +8,7 @@ import { useState } from "react";
 import { Button } from "@plane/propel/button";
 import { cn } from "@plane/utils";
 import { formatWhen, isWaiting, TONE_CLASSES } from "../helpers";
+import { plainDetail } from "../plain";
 import type { TStep, TStepAction, TStepTone } from "../types";
 import { StepActor } from "./actor";
 import { FinishForm } from "./finish-form";
@@ -20,6 +21,8 @@ type Props = {
   disabled?: boolean;
   menu?: React.ReactNode;
   blocks?: React.ReactNode;
+  /** What the buttons do, in plain words. */
+  effects?: string;
   onFinish: (status: TOutcome | "skipped", note?: string) => void;
   onRetry: () => void;
   onAction: (action: TStepAction, note?: string) => void;
@@ -36,6 +39,7 @@ export function StepCard({
   disabled,
   menu,
   blocks,
+  effects,
   onFinish,
   onRetry,
   onAction,
@@ -44,6 +48,7 @@ export function StepCard({
   const [finishing, setFinishing] = useState<TFinishing | null>(null);
   const failed = step.status === "failed";
   const buttons = step.actions ?? [];
+  const detail = plainDetail(step.detail);
   const press = (action: TStepAction) =>
     action.note ? setFinishing({ outcome: action.outcome, action }) : onAction(action);
   return (
@@ -51,7 +56,7 @@ export function StepCard({
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <div className="text-13 font-medium text-primary">{step.title}</div>
-          {step.detail && <div className="mt-1 text-13 whitespace-pre-wrap text-secondary">{step.detail}</div>}
+          {detail && <div className="mt-1 text-13 whitespace-pre-wrap text-secondary">{detail}</div>}
         </div>
         <StepActor actor={actor} showName />
         {menu}
@@ -114,6 +119,7 @@ export function StepCard({
             </Button>
           </div>
         ))}
+      {effects && !failed && <div className="text-12 break-words text-tertiary">{effects}</div>}
     </div>
   );
 }

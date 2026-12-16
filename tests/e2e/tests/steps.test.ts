@@ -195,6 +195,30 @@ describe("step buttons and outcome effects on the v1 API", () => {
     expect(item.assignees).toEqual([stack.userId]);
   });
 
+  it("reads back the whole detail, the effects as data, and a null result", async () => {
+    const itemId = (await api.call<{ id: string }>("POST", items, { name: "Steps E2E effects read" })).id;
+    type Read = Step & { detail: string; effects: Record<string, unknown>; result: unknown };
+    await api.call("POST", `${items}${itemId}/steps/`, { title: "review", detail, result: { head: "abcdef1" } });
+    const [step] = await api.call<Read[]>("GET", `${items}${itemId}/steps/`);
+    expect([step.detail, step.result]).toEqual([detail, null]);
+    expect(step.effects.done).toEqual([
+      { effect: "state", value: "In Progress" },
+      { effect: "assign", value: "next" },
+    ]);
+  });
+
+  it("refuses to finish a step at a commit while the CI wait before it is open", async () => {
+    const itemId = (await api.call<{ id: string }>("POST", items, { name: "Steps E2E head" })).id;
+    const steps = (tail = "") => `${items}${itemId}/steps/${tail}`;
+    const [wait, deliver] = await api.call<Step[]>("POST", steps("set-path/"), {
+      steps: [{ title: "ci", detail: "wait: ci pr=1 head=abcdef1" }, { title: "deliver" }],
+    });
+    const finish = { status: "done", note: "head: abcdef1" };
+    await expect(api.call("PATCH", steps(`${deliver.id}/`), finish)).rejects.toThrow(/409/);
+    await api.call("PATCH", steps(`${wait.id}/`), { status: "skipped" });
+    expect((await api.call<Step>("PATCH", steps(`${deliver.id}/`), finish)).status).toBe("done");
+  });
+
   // effect rows come from the celery task, which this stack doesn't run; pytest covers them
   it("a press by an agent reads in the web app's history as the button, without the token", async () => {
     const itemId = (await api.call<{ id: string }>("POST", items, { name: "Steps E2E press history" })).id;

@@ -35,6 +35,8 @@ class WorkItemStep(ProjectBaseModel):
     note = models.TextField(blank=True, default="")
     sort_order = models.FloatField(default=0)
     not_before = models.DateTimeField(null=True, blank=True)
+    # what Plane found when it finished a wait, e.g. {"head": <sha>}, else null; callers only read it
+    result = models.JSONField(null=True, blank=True)
 
     ORDER = ("sort_order", "created_at", "id")
 

@@ -198,7 +198,8 @@ state, assignees or comments only through its outcome effects (below). The item 
 **Wait steps** (`plane/ext/waits/`): a line `wait: <type> k=v ...` (on one line; `Wait:` or `WAIT:`
 count only before a known type, so other capitalised lines stay prose) in a step's detail makes Plane finish the step when its event lands in the activity log. A write that
 changes the detail to name an unknown type, a missing or unknown parameter, or a value its `match`
-refuses gets 400; a detail resent unchanged is never refused. Only the current step is ever finished, through the same
+refuses gets 400; a detail resent unchanged is never refused. Only the current step is ever finished (a done
+wait may reopen, below), through the same
 update as a PATCH (one `step` row with provenance `api` / `wait:<type>`, the `updated_at` bump and
 the webhook, sent as the step's last writer when the row has no actor; then the step's outcome
 effects). Step writes answer with the step as it stands after any wait they finished. Two triggers: an activity row is written (the hook runs
@@ -207,16 +208,30 @@ breaking the write), or a wait step becomes current, when the newest matching ro
 A failed wait moves only on a push (back to pending) or on a verdict that decides it, so a manual
 failure stays.
 
+A step's read-only `result` holds what Plane found when it finished a wait: `{"head": <full sha>}` for `ci`.
+It's null on every other step, and cleared when the step's status changes. For a type with `same`:
+
+- **Reopen:** a done wait goes back to pending when the newest head isn't its `result.head` and the next
+  step that isn't skipped is still open. It's checked on a push and on every step write, so a push after
+  delivery leaves it alone and setting the delivery back to pending checks it again. A skipped wait, or one
+  finished by hand (no `result`), never reopens.
+- **The step after it** can't be finished as done with a `head: <sha>` line in its note (7 to 40 digits) when
+  the wait passed on another commit, or is still open: 409, naming both commits. A note with no such line, a
+  skipped wait and one finished by hand are never refused.
+
 - Configured types: `waits/types.json`, extended or overridden by the JSON file at
   `SQUADRON_WAIT_TYPES` (names lowercased; note templates tried at load; a plug-in's name is never a configured type). A type names `params`,
   an optional `match` (param → regex the value must fully match), a `field`, and `done`, `failed` and `reset`
   matchers: a `verb` plus `fnmatch` patterns on `new_value` or its JSON keys, with `{param}` filled
   in (glob characters escaped); `note` is a template over the row's JSON keys (lists joined with
-  `, `). With `same: <key>`, a verdict counts only when its key equals the newest reset row's.
-- `ci pr=<n>` (digits): the `github` `ci` row of PR number `<n>` in any repo linked to the
+  `, `). With `same: <key>`, a verdict counts only when its key equals the newest reset row's; a repeated
+  reset, or with `prior: <key>` a late one for the head the newest replaced, is ignored. `optional` lists
+  params a step may leave out, and `since: <param>` names the one whose head must be seen before any verdict counts.
+- `ci pr=<n> [head=<sha>]` (digits; 7 to 40 hex digits): the `github` `ci` row of PR number `<n>` in any repo linked to the
   workspace, so two linked repos with the same PR number share it; `passed` → done, `failed` → failed with the failing
   checks in the note, `didn't run` → no change; a `pushed` row sets a failed wait back to pending,
-  and a verdict for a head pushed over is ignored.
+  and a verdict for a head pushed over is ignored. Name the commit just pushed as `head` when setting the wait:
+  its events may not be in yet, and without it the wait can pass on the commit before until the push lands.
 - `children` (plug-in): done once the item has at least one block and every one is closed: a
   whole-item `blocked_by` once its blocker is in a `completed` or `cancelled` state, a step block once
   it closed (Step blocks, below); judged on blocker state changes, relation changes and a blocker's
@@ -233,7 +248,8 @@ line is prose unless it reads like effects, then 400. A write with a malformed l
 non-member gets 400; a detail resent unchanged is never refused. On read, a bad line kept from
 before is ignored on its own; the step's other lines still count.
 
-- Every step read has `actions` (`[{label, outcome, note}]`, `[]` when none), defaults applied.
+- Every step read has `actions` (`[{label, outcome, note}]`, `[]` when none) and `effects`
+  (`{done: [{effect, value}], failed: [...]}`), defaults applied.
   `PATCH steps/<id>/ {"action": <label>, "note": ...}` presses one: it finishes the step as that
   outcome; an unknown label, a step that isn't `pending`, or a missing note gets 400
   (`{"action": [...]}` / `{"note": [...]}`).
@@ -253,6 +269,9 @@ before is ignored on its own; the step's other lines still count.
   `people` gets the `person` lines under its own (a line of its own wins). `people` is empty by
   default, so the defaults do nothing until configured. A bad override file is logged and ignored.
   The same file names the owner and Tower accounts (Knowledge, Identities).
+- Web: the card and an opened row leave out the lines that drive Plane or the agents (`on done`/`on failed`,
+  `actions`, `wait`, `kind`); under the buttons one line says what they do, with names. The editor and the
+  template preview show the whole detail.
 - Web: on the current step, buttons replace Finish / Failed (Skip stays; Retry stays on a failed
   step); a `note` button opens the note form. After a press, an add, a delete, a reorder, or an
   edit that ends the step (a finish, failure or skip, or a detail that makes it a decided wait) the

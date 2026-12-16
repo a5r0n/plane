@@ -8,6 +8,7 @@ import { useState } from "react";
 import { Sortable } from "@plane/ui";
 import { StepBlockChips } from "../../blocks/chips";
 import { currentStep, moveStep, stepTone } from "../helpers";
+import { effectLine } from "../plain";
 import type { TStep } from "../types";
 import { stepActions } from "./actions";
 import type { TStepMenuAction } from "./actions";
@@ -151,6 +152,7 @@ export function Track(props: TTrackProps) {
             disabled={disabled}
             menu={menuFor(step)}
             blocks={chipsFor(step)}
+            effects={effectLine(step, steps, (id) => actorOf(id)?.name)}
             onFinish={(outcome, note) => void finish(step, outcome, note)}
             onRetry={() => void handlers.update(step.id, { status: "pending", note: "" })}
             onAction={(action, note) => void handlers.press(step.id, action, note)}
