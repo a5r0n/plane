@@ -807,12 +807,15 @@ dispatches on it must be in every project its items build on.
   note whose step was deleted; `changed` says which (`edited`, `deleted`, `purged`, `replaced`). A note stays when
   its owner deletes only the comment it posted. Deleting a step takes its citations and local mark along, so its
   note comes back.
+- **What it shows.** A comment that others edited shows what its owner had written, from the item's history. Until
+  the worker has written that history, it shows the text as it stands.
 - **The purge.** When the nightly purge erases an owner's deleted comment that is still listed, `keep` first copies
   it to `KeptComment`. Once it's dealt with, only a hash of its words is left, to know a step note that says the
   same. If the copy fails, that run of the purge stops there. Plane's own activity rows hold a comment's text
   whatever this does.
-- An edit can't pass the owner's comment off as anyone else's: its `description` row keeps who sent it, and one
-  marked as a wait's counts as that only when the history holds the wait's note.
+- An edit can't pass the owner's comment off as anyone else's: its `description` row keeps who sent it, and no
+  request can swap that row. A comment marked as a wait's counts as that only when the history holds the wait's
+  note.
 - A note that its step also posted as a comment is listed once, as the comment; citing or marking either counts.
 - While the identity config can't be read, `problem` says so and `empty` is false.
 - A reader gets only the rows they may read, but `empty` covers all of them, so it can be false with no row shown.

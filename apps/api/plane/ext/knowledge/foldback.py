@@ -9,13 +9,11 @@ The list is worked out for nobody in particular, so whether it's empty never dep
 shown only the rows they may read."""
 
 import hashlib
-import html
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from django.db.models import Q
-from django.utils.html import strip_tags
 
 from plane.db.models import Description, Issue, IssueActivity, IssueComment, IssueLabel, IssueRelation
 from plane.ext.effects.core import CLOSED_GROUPS, written_note
@@ -23,7 +21,7 @@ from plane.ext.effects.plugins import WAIT_SOURCE
 from plane.ext.epics.scope import epic_scope
 from plane.ext.knowledge import identities, specs
 from plane.ext.knowledge.addresses import AddressError, parse
-from plane.ext.knowledge.causes import Cause, _bare, posted_by
+from plane.ext.knowledge.causes import Cause, _bare, posted_by, spoken
 from plane.ext.knowledge.citations import steps_of
 from plane.ext.knowledge.models import Doc, Entry, FeatureChange, FoldbackMark, KeptComment, LocalMark, Repo, Revision
 from plane.ext.knowledge.scope import LABEL, LARGE, address_of_feature, name_of
@@ -231,25 +229,52 @@ def _comments(found, owners):
     for pk, at in _standing().filter(cause_comment__in=comments).values_list("cause_comment_id", "created_at"):
         cited[pk].append(at)
     marked = dict(LocalMark.objects.filter(comment__in=comments).values_list("comment_id", "text"))
+    writers = {comment.pk: posted_by(comment, owners) for comment in comments}
+    before = _before_edits(comments, writers)
     for comment in comments:
-        at, writer = said_at(comment), posted_by(comment, owners)
+        at, writer = said_at(comment), writers[comment.pk]
         cleared = any(when >= at for when in cited[comment.pk]) or marked.get(comment.pk) == comment.comment_html
         if _taken_back(comment, writer) and not cleared:
             continue
         changed = None
         if comment.deleted_at:
             changed = "deleted"
-        elif comment.actor_id != writer or comment.updated_by_id not in (None, writer):
+        elif (
+            comment.actor_id != writer
+            or comment.updated_by_id not in (None, writer)
+            or _worded_by_others(comment, writer)
+        ):
             changed = "edited"
         yield Said(
             comment.issue_id,
             writer,
             at,
-            Cause(None, comment=comment).text,
+            spoken(before.get(comment.pk, comment.comment_html)),
             cleared,
             changed,
             comment=comment.pk,
         )
+
+
+def _worded_by_others(comment, writer):
+    """Whether somebody else changed the text last. Its description keeps that; the comment only who saved it last."""
+    last = comment.description or comment
+    return last.updated_by_id not in (None, writer)
+
+
+def _before_edits(comments, writers):
+    """{comment id: what it said before others edited it}, from the history, which keeps the text an edit replaced."""
+    touched = [comment.pk for comment in comments if _worded_by_others(comment, writers[comment.pk])]
+    if not touched:
+        return {}
+    rows = IssueActivity.objects.filter(field="comment", verb="updated", old_identifier__in=touched)
+    before = {}
+    for row in rows.order_by("created_at", "id"):
+        if row.actor_id != writers[row.old_identifier]:
+            before.setdefault(row.old_identifier, row.old_value or "")
+        elif row.new_value:  # blank when the edit left the words alone
+            before.pop(row.old_identifier, None)
+    return before
 
 
 def _taken_back(comment, writer):
@@ -287,7 +312,7 @@ def _purged(found, owners):
     kept = list(KeptComment.objects.filter(issue__in=found, actor__in=owners))
     marked = set(FoldbackMark.objects.filter(kept__in=kept).values_list("kept_id", flat=True))
     for row in kept:
-        text = html.unescape(strip_tags(row.text))
+        text = spoken(row.text)
         cleared = row.cleared or row.pk in marked
         key, place = ("purged", str(row.comment)), {"kept": row}
         yield Said(
@@ -352,11 +377,12 @@ def keep(sender, instance, origin=None, **kwargs):
     cleared = recorded.exists() or local.exists()
     if _taken_back(instance, writer) and not cleared:
         return
+    text = _before_edits([instance], {instance.pk: writer}).get(instance.pk, instance.comment_html)
     values = {
         "issue_id": instance.issue_id,
         "actor_id": writer,
-        "text": "" if cleared else instance.comment_html,
-        "words": hashed(Cause(None, comment=instance).text),
+        "text": "" if cleared else text,
+        "words": hashed(spoken(text)),
         "said_at": at,
         "cleared": cleared,
     }

@@ -14,7 +14,8 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from plane.bgtasks.deletion_task import hard_delete
-from plane.db.models import Issue, IssueActivity, IssueComment, ProjectMember, State
+from plane.bgtasks.issue_activities_task import issue_activity
+from plane.db.models import DeployBoard, Issue, IssueActivity, IssueComment, ProjectMember, State
 from plane.ext.knowledge import foldback, specs
 from plane.ext.knowledge.models import (
     Doc,
@@ -282,6 +283,73 @@ def test_no_edit_passes_it_off_as_anothers(team, item, say):
     assert (row["text"], row["by"], row["changed"]) == (WORDS, str(team.owner.user.id), "purged")
 
 
+def test_no_edit_changes_who_sent_it(team, item, say):
+    """Both of the web app's routes to a comment, the second once it passes for the admin's own."""
+    if team.route != "session":
+        pytest.skip("v1 takes neither field")
+    ProjectMember.objects.filter(member=team.agent.user).update(role=20)
+    said = say(team.owner, item, WORDS, access="EXTERNAL")
+    sent = said.description_id
+    forged = {"description": None, "actor": str(team.agent.user.id)}
+    assert team.agent.client.patch(comment_url(team.agent, said), forged, format="json").status_code == 200
+    board = DeployBoard.objects.create(
+        project=item.project,
+        workspace=item.workspace,
+        entity_name="project",
+        entity_identifier=item.project_id,
+        is_comments_enabled=True,
+    )
+    url = f"/api/public/anchor/{board.anchor}/issues/{item.pk}/comments/{said.pk}/"
+    response = team.agent.client.patch(url, forged, format="json")
+    assert response.status_code == 200, response.content
+    said.refresh_from_db()
+    assert (said.actor, said.description_id) == (team.agent.user, sent)
+    for changed in ("edited", "purged"):
+        (row,) = read(team.agent, item)["answers"]
+        assert (row["text"], row["by"], row["changed"]) == (WORDS, str(team.owner.user.id), changed)
+        if changed == "edited":
+            purge(said)
+
+
+@pytest.fixture
+def history(monkeypatch):
+    """Write each comment's history at once, as the worker would."""
+    monkeypatch.setattr(issue_activity, "delay", issue_activity.run)
+
+
+def test_it_shows_what_the_owner_said_before_others_edited_it(team, item, say, history):
+    said = say(team.owner, item, "Draft.")
+    edit(team.owner, said, f"<p>{WORDS}</p>")
+    url = comment_url(team.agent, said)
+    ProjectMember.objects.filter(member=team.agent.user).update(role=20)
+    edit(team.agent, said, "<p>Never mind.</p>")
+    edit(team.agent, said, "<p>Really.</p>")
+    opened = team.owner.client.patch(comment_url(team.owner, said), {"access": "EXTERNAL"}, format="json")
+    assert opened.status_code == 200
+    (row,) = read(team.agent, item)["answers"]
+    assert (row["text"], row["changed"]) == (WORDS, "edited")
+    assert team.agent.client.patch(url, {"external_id": "1"}, format="json").status_code == 200
+    (row,) = read(team.agent, item)["answers"]
+    assert (row["text"], row["changed"]) == (WORDS, "edited")
+    assert team.agent.client.delete(url).status_code == 204
+    (row,) = read(team.agent, item)["answers"]
+    assert (row["text"], row["changed"]) == (WORDS, "deleted")
+    IssueActivity.objects.filter(issue_comment=said).update(issue_comment=None)  # or the purge can't erase it
+    purge(said)
+    (row,) = read(team.agent, item)["answers"]
+    assert (row["text"], row["changed"]) == (WORDS, "purged")
+
+
+def test_the_owners_next_edit_is_what_they_say(team, item, say, history):
+    ProjectMember.objects.filter(member=team.agent.user).update(role=20)
+    said = say(team.owner, item, WORDS)
+    edit(team.agent, said, "<p>Never mind.</p>")
+    edit(team.owner, said, "<p>Say it briefly.</p>")
+    assert texts(team.agent, item) == ["Say it briefly."]
+    edit(team.agent, said, "<p>Never mind.</p>")
+    assert texts(team.agent, item) == ["Say it briefly."]
+
+
 def test_a_comment_forged_in_the_owners_name_is_not_listed(team, item, say):
     if team.route != "v1":
         pytest.skip("only v1 takes created_by")
@@ -383,6 +451,13 @@ def test_deleting_the_comment_a_note_posted_leaves_the_note(team, item, path):
         assert (row["text"], row["comment"], row["step"]) == (WORDS, None, str(step.pk))
         if IssueComment.all_objects.filter(pk=posted.pk).exists():
             purge(posted)
+
+
+def test_a_purged_comment_leaves_out_what_it_quotes(team, item, say):
+    said = say(team.owner, item, "", html="<blockquote><p>Drop the tests?</p></blockquote><p>No.</p>")
+    assert texts(team.agent, item) == ["No."]
+    purge(said)
+    assert texts(team.agent, item) == ["No."]
 
 
 def test_marking_a_purged_comment_drops_its_words(team, item, say):

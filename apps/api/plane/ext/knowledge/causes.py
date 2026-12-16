@@ -36,10 +36,7 @@ class Cause:
         """What its writer said, without what a comment quotes of somebody else's."""
         if not self.comment:
             return self.step.note
-        markup, found = self.comment.comment_html, 1
-        while found:  # innermost first
-            markup, found = QUOTED.subn("", markup)
-        return html.unescape(strip_tags(markup))
+        return spoken(self.comment.comment_html)
 
     def short_quote(self):
         return len(self.quote.split()) < MIN_WORDS and _bare(self.quote) != _bare(self.text)
@@ -52,6 +49,14 @@ class Cause:
     def writer(self):
         """The id of the account whose words these are, or None when it can't be told."""
         return _comment_writer(self.comment) if self.comment else _note_writer(self.step)
+
+
+def spoken(markup):
+    """A comment's words, without what it quotes."""
+    found = 1
+    while found:  # innermost first
+        markup, found = QUOTED.subn("", markup)
+    return html.unescape(strip_tags(markup))
 
 
 def _bare(text):
