@@ -432,6 +432,22 @@ def test_an_accepted_override_stands_beside_the_charter_rule(ask, full):
     assert data["repo:api/profile#R1"]["overridden_by"] == []
 
 
+@pytest.mark.parametrize("kind, section", [("fact", "Deploy"), ("behaviour", "Runbook"), ("text", "Conventions")])
+def test_an_override_of_any_kind_shows(ask, full, kind, section):
+    over = say(full.docs[10], "Not here.", kind, section, reason="Why.", overrides=full.docs[15].entries.get())
+    data = {row["address"]: row for row in ask(full.item)["binding"]}
+    assert over.address not in data
+    assert [row["address"] for row in data["charter#R1"]["overridden_by"]] == [over.address]
+
+
+def test_a_parents_override_shows_only_as_its_must_hold(ask, full):
+    ruled, spec = full.docs[15].entries.get(), Doc.objects.get(kind="spec", issue=full.parent)
+    say(spec, "Not in scope.", "behaviour", "Behaviour", reason="Why.", overrides=ruled)
+    over = say(spec, "In scope.", overrides=ruled)
+    data = {row["address"]: row for row in ask(full.item)["binding"]}
+    assert [row["address"] for row in data["charter#R1"]["overridden_by"]] == [over.address]
+
+
 def test_a_proposed_override_is_only_pending(ask, full):
     waiting = propose(full.docs[10], operations=[{"op": "add", "overrides": "charter#R1"}])
     data = ask(full.item)
@@ -596,6 +612,36 @@ def test_the_version_does_not_depend_on_the_rows_order(ask, full):
     flipped = build(flip=True)
     assert straight["available"]["sources"] != flipped["available"]["sources"]
     assert straight["version"] == flipped["version"]
+
+
+def test_swapping_two_parents_moves_the_version(ask, project, workspace):
+    """It reverses whose must hold wins, and nothing else."""
+    line = chain(project, 3)
+    for issue in line:
+        write(workspace, "spec", issue=issue)
+    rows = type(line[0]).objects
+    before = ask(line[0])
+    rows.filter(pk=line[0].pk).update(parent=line[2])
+    rows.filter(pk=line[2].pk).update(parent=line[1])
+    rows.filter(pk=line[1].pk).update(parent=None)
+    after = ask(line[0])
+    assert docs(after) == [docs(before)[0], docs(before)[2], docs(before)[1]]
+    assert sorted(whys(after).items()) == sorted(whys(before).items())
+    assert after["version"] != before["version"]
+
+
+def test_reading_a_parent_does_not_move_the_version(ask, project, workspace):
+    """A read creates a missing spec, which says nothing yet."""
+    parent = make_issue(project, "Parent")
+    item = make_issue(project, "Item", parent=parent)
+    before = ask(item)
+    ask(parent)
+    made = Doc.objects.get(issue=parent)
+    assert ask(item) == before
+    waiting = propose(made)
+    assert [row["revision"] for row in ask(item)["available"]["pending"]] == [str(waiting.pk)]
+    say(made)
+    assert docs(ask(item))[1] == str(made.address)
 
 
 MOVES = {
@@ -821,6 +867,34 @@ def test_a_limited_guest_gets_nothing_of_other_peoples_items(client_of, workspac
         assert word not in response.content.decode()
     ProjectMember.objects.filter(member=guest).update(role=15)
     assert docs(get(client_of(guest), workspace, item=key(full.item)).json()) == full.in_order
+
+
+def test_a_limited_guest_gets_no_proposal_on_a_doc_to_be(client_of, workspace, project, normal):
+    project.guest_view_all_features = False
+    project.save()
+    guest = member(workspace, "guest", [project], role=5)
+    type(normal).objects.filter(pk=normal.pk).update(created_by=guest)
+    waiting = propose(None, workspace=workspace, address="project:EP/product", reason="Not for guests.")
+    waiting.projects.add(project)
+
+    def pending():
+        data = get(client_of(guest), workspace, item=key(normal)).json()
+        return [row["revision"] for row in data["available"]["pending"]]
+
+    assert pending() == []
+    ProjectMember.objects.filter(member=guest).update(role=15)
+    assert pending() == [str(waiting.pk)]
+
+
+def test_a_caller_in_one_of_a_repos_projects_must_still_name_it(client_of, workspace, project, other_project, full):
+    full.repo.projects.add(other_project)
+    write(workspace, "project_profile", project=other_project)
+    client = client_of(member(workspace, "one", [other_project]))
+    data = get(client, workspace, address="repo:api/profile").json()
+    assert docs(data) == ["repo:api/profile", "group:sdks/profile", "charter"]
+    assert data["start"] == {"at": "repo:api", "project": None}
+    named = get(client, workspace, address="repo:api/profile", project="OT").json()
+    assert "project:OT/profile" in docs(named)
 
 
 def test_a_read_creates_the_items_missing_spec_and_no_other(ask, project):

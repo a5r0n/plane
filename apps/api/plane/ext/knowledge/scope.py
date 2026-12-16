@@ -87,6 +87,7 @@ class Scope:
     changes: bool = False  # whether the item names a feature it changes
     docs: list = field(default_factory=list)  # Placed
     unwritten: list = field(default_factory=list)  # addresses in scope that have no doc yet
+    empty: list = field(default_factory=list)  # pks of specs above with nothing in them, no more in scope than none
     stopped: list = field(default_factory=list)  # {"at", "why"}: where a cap cut the walk
 
     def __post_init__(self):
@@ -280,8 +281,10 @@ class Walk:
                 if not found and kind != DOC.REFERENCE:
                     scope.unwritten.append(str(Doc(kind=kind, **({anchor: target} if anchor else {})).address))
                 for doc in sorted(found, key=lambda doc: doc.slug):
-                    if doc.status not in ENDED:
-                        above = kind == DOC.SPEC and not own
+                    above = kind == DOC.SPEC and not own
+                    if above and doc.pk not in entries:
+                        scope.empty.append(doc.pk)  # a mere read creates one
+                    elif doc.status not in ENDED:
                         scope.docs.append(Placed(doc, why, entries.get(doc.pk, []), above))
 
     def _places(self, scope, group_ids):

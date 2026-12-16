@@ -708,7 +708,8 @@ A failure here is logged and never breaks the write it follows.
 
 **Context** (`context.py`), at `knowledge/context/`: the server, not the agent, says what applies to a piece
 of work. Ask with `?item=KEY-12`, or, for work with no item, `?address=` a feature's, repo's or project's. A
-repo that serves several projects takes `&project=KEY` too; without it, no project's docs apply.
+repo that serves several projects takes `&project=KEY` too; without it, no project's docs apply, even if the
+caller reads only one of them.
 
 The walk (`scope.py`) collects docs in this order, the most specific first, and says why each applies:
 
@@ -722,7 +723,7 @@ The walk (`scope.py`) collects docs in this order, the most specific first, and 
 7. references on anything above.
 
 It starts at the matching step for an address, climbs 10 levels of items and of features, and names in
-`stopped` where it was cut. Specs of closed items, settled designs and retired docs are out of it.
+`stopped` where it was cut. Specs of closed items, settled designs, retired docs and empty specs above the item are out of it.
 
 The answer:
 
@@ -740,8 +741,8 @@ agent knows what it can't open. GitHub PR links and `https://claude.ai/code/sess
 link counts as required. It is readable when it points at this workspace, at the GitHub repo of a Repo record,
 or at the host of a source the charter marks readable.
 
-`version` is a hash of all the rest, whatever order its rows came in, with no times or citations in it. It
-also moves when no knowledge changed: a sibling renamed, a link added, a proposal made. Callers who may read
+`version` is a hash of all the rest, with no times or citations in it. Of the order, only the docs' counts,
+since it says whose rule wins. It also moves when no knowledge changed: a sibling renamed, a link added, a proposal made. Callers who may read
 different things get different versions. `&fields=version` answers with it alone.
 
 **Readiness** (`readiness.py`): the v1 item reads take `fields=readiness`, and the web app reads

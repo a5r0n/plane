@@ -55,7 +55,8 @@ def context(reader, scope):
 
 
 def version(data):
-    """A hash of all the query returns, whatever order its rows came in."""
+    """A hash of all the query returns, whatever order its rows came in. Only the docs' order counts, since it
+    says whose rule wins."""
 
     def steady(value):
         if isinstance(value, dict):
@@ -64,7 +65,8 @@ def version(data):
             return sorted((steady(inner) for inner in value), key=_text)
         return value
 
-    return hashlib.sha256(_text(steady(data)).encode()).hexdigest()
+    order = [doc["address"] for doc in data["available"]["docs"]]
+    return hashlib.sha256(_text([order, steady(data)]).encode()).hexdigest()
 
 
 def _text(value):
@@ -104,7 +106,7 @@ def _binding(reader, scope):
     entries = [entry for placed in scope.docs for entry in placed.binding]
     over = {}
     for placed in scope.docs:
-        for entry in placed.binding:
+        for entry in placed.binding if placed.above else placed.entries:  # an override can be of any kind
             if entry.overrides_id:
                 over.setdefault(entry.overrides_id, []).append(entry)
     challenges = {}
@@ -172,7 +174,9 @@ def _related(reader, scope):
 
 def _pending(reader, scope):
     """Proposals against a doc in scope, also one that only an accept would create."""
-    at = Q(doc__in=[placed.doc.pk for placed in scope.docs]) | Q(doc__isnull=True, address__in=scope.unwritten)
+    at = Q(doc__in=[*(placed.doc.pk for placed in scope.docs), *scope.empty]) | Q(
+        doc__isnull=True, address__in=scope.unwritten
+    )
     return [
         {
             "revision": revision.pk,
@@ -242,8 +246,8 @@ def _repo(reader, at, project):
         if named is None:
             raise NotFound(f"{repo.label} serves no project {project!r} that you can read")
         return Scope(repo=repo, project=named)
-    only = list(serves[:2])
-    return Scope(repo=repo, project=only[0] if len(only) == 1 else None)
+    # counted over all it serves: reading only one of them doesn't make that the one meant
+    return Scope(repo=repo, project=serves.first() if repo.projects.count() == 1 else None)
 
 
 class ContextEndpoint(KnowledgeBase):
