@@ -264,6 +264,7 @@ class Doc(KnowledgeModel):
     baseline = models.ForeignKey(
         "squadron_ext.Revision", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    baselined_at = models.DateTimeField(null=True, blank=True)  # the time it speaks for, not its revision's
     budget = models.PositiveIntegerField(null=True, blank=True)
 
     class Meta:

@@ -114,6 +114,31 @@ describe("a knowledge revision", () => {
   });
 });
 
+describe("a work item's spec", () => {
+  const agent = new ApiClient(stack.agentKey, stack.workspaceSlug);
+  type Spec = { address: string; status: string; entries: { body: string }[] };
+
+  it("is there with the item, and shows what is written in it", async () => {
+    const items = `projects/${stack.projectId}/work-items/`;
+    const item = await api.call<{ id: string; sequence_id: number }>("POST", items, { name: "Specified" });
+    const address = `E2E-${item.sequence_id}/spec`;
+    const spec = async () => (await agent.call<{ spec: Spec }>("GET", `${items}${item.id}/?fields=spec`)).spec;
+    expect(await spec()).toMatchObject({ address, status: "draft", baseline: null, entries: [] });
+
+    const body = "The quokka report opens in a second.";
+    const proposed = await agent.call<Revision>("POST", "knowledge/revisions/", {
+      address,
+      reason: "Asked for.",
+      operations: [{ op: "add", kind: "done", section: "Done", body }],
+    });
+    expect(proposed).toMatchObject({ status: "applied" });
+    expect(await spec()).toMatchObject({ entries: [{ body }] });
+    const found = await agent.call<{ issues: object[] }>("GET", "work-items/search/?search=quokka");
+    expect(found.issues).toMatchObject([{ id: item.id, matched: "spec" }]);
+    expect(await agent.call("GET", `${items}${item.id}/`)).not.toHaveProperty("spec");
+  });
+});
+
 describe("confirming knowledge", () => {
   const agent = new ApiClient(stack.agentKey, stack.workspaceSlug);
   const entries = ["One.", "Two.", "Three."];

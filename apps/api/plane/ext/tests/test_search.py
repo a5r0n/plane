@@ -7,7 +7,8 @@ from django.urls import resolve
 from django.utils import timezone
 from rest_framework import status
 
-from plane.db.models import Issue, IssueComment, Project, ProjectMember, State
+from plane.db.models import Issue, IssueComment, Project, ProjectMember, State, User
+from plane.ext.knowledge.models import Doc, Entry
 from plane.ext.search import WorkItemSearchEndpoint
 
 
@@ -136,3 +137,48 @@ class TestWorkItemSearch:
 
     def test_empty_query(self, api_key_client, workspace, project):
         assert search(api_key_client, workspace, "").data == {"issues": []}
+
+
+# specs
+
+
+def spec_entry(issue, body, reason="", **fields):
+    doc, _ = Doc.objects.get_or_create(workspace=issue.workspace, kind="spec", issue=issue)
+    return Entry.objects.create(doc=doc, kind="text", section="Must hold", body=body, reason=reason, **fields)
+
+
+@pytest.mark.django_db
+def test_search_matches_active_spec_entries(api_key_client, workspace, project, create_user):
+    said, why, old = (make_issue(project, create_user, name) for name in ("Said", "Why", "Old"))
+    spec_entry(said, "A zebra opens.")
+    spec_entry(why, "It opens.", reason="Because of the Zebra.")
+    spec_entry(old, "A zebra closes.", status="retired")
+    response = search(api_key_client, workspace, "zebra")
+    assert {(row["name"], row["matched"]) for row in response.data["issues"]} == {("Said", "spec"), ("Why", "spec")}
+
+
+@pytest.mark.django_db
+def test_a_spec_ranks_between_a_description_and_a_comment(api_key_client, workspace, project, create_user):
+    both = make_issue(project, create_user, "Both", "<p>zebra</p>")
+    spec_entry(both, "zebra")
+    spec_entry(make_issue(project, create_user, "In spec"), "zebra")
+    comment(make_issue(project, create_user, "In comment"), create_user, "<p>zebra</p>")
+    response = search(api_key_client, workspace, "zebra")
+    assert [(row["name"], row["matched"]) for row in response.data["issues"]] == [
+        ("Both", "description"),
+        ("In spec", "spec"),
+        ("In comment", "comment"),
+    ]
+
+
+@pytest.mark.django_db
+def test_a_guest_does_not_match_a_spec_they_cannot_read(api_key_client, workspace, project, create_user):
+    project.guest_view_all_features = False
+    project.save()
+    ProjectMember.objects.filter(project=project, member=create_user).update(role=5)
+    other = User.objects.create(email="other@plane.so", username="other")
+    spec_entry(make_issue(project, other, "Theirs"), "zebra")
+    mine = make_issue(project, create_user, "Mine")
+    Issue.objects.filter(pk=mine.pk).update(created_by=create_user)  # save() drops it
+    spec_entry(mine, "zebra")
+    assert names(search(api_key_client, workspace, "zebra")) == ["Mine"]

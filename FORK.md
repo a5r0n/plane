@@ -62,10 +62,11 @@ can land after it.
 
 `plane.ext` shadows the v1 work item search (`workspaces/<slug>/work-items/search/` and the legacy
 `.../issues/search/`) with `plane/ext/search.py`. On top of upstream's matches (name, project
-identifier, whole-number sequence id) it also matches the description and non-deleted comments,
-case-insensitively. Results rank title matches first, then description, then comment, newest
-first within each, and each carries `matched`: `title`, `description` or `comment`. Parameters
-and membership rules are upstream's. The matching is an unindexed `icontains` scan. Session search
+identifier, whole-number sequence id) it also matches the description, the active entries of the
+item's spec and non-deleted comments, case-insensitively. Results rank title matches first, then
+description, then spec, then comment, newest first within each, and each carries `matched`: `title`,
+`description`, `spec` or `comment`. Parameters and membership rules are upstream's; a spec matches
+only for who may read it. The matching is an unindexed `icontains` scan. Session search
 and the web app's search are unchanged.
 
 ## Relations API
@@ -654,7 +655,7 @@ web app's session):
 - `entries/?address=<entry>`: one entry, whatever its status, so an old citation still resolves.
 - `entries/?search=<text>`: active entries whose body or reason holds the text, ignoring case.
 - `entries/?watches=repo:<name>:<path>`: active entries watching the path or a folder above it.
-  Repeat `watches` to ask about several paths.
+  Repeat `watches` to ask about several paths. Neither list holds a closed spec's entries.
 - `cited-by/?address=<entry or doc>`: the comments and step notes that name it (Citations, below).
 - `levels/`: the workspace's levels policy, for any of its members. 404 when there is none, 503 when
   it can't be trusted.
@@ -674,6 +675,43 @@ The lists are paginated, 100 at most. A bad address or question answers 400 sayi
 A doc the caller may not read answers the same 404 as one that doesn't exist. Addresses, projects,
 repos and work items the caller can't see are left out of what they can. Archiving a work item
 or a project keeps its docs readable to the same people, so old citations still resolve.
+
+**Specs** (`specs.py`). Every work item and epic has a spec, `KEY-12/spec`. `record_provenance` hands
+over the item's created row, so this needs no upstream edit. A path that writes no such row (the seeds),
+an item older than this, and a read that comes before its row are covered by the next read or proposal:
+whatever looks the spec up creates it, once the caller is known to read the item.
+
+- The v1 item reads (detail, by identifier, list) take `fields=spec` and give what `docs/` gives, or
+  null when the caller may not read it. They then read the primary, as a spec may be created.
+- **Baseline.** The item's first move into a state of the group `started` sets `baseline` to the revision
+  applied last by then, and `baselined_at` to the time of the move, not the time its row was handled. No
+  later move changes either. A spec nobody has written in gets an opening revision with no operations.
+  Being created in such a state, or accepted into one from intake, counts as the first move.
+- **Closing.** A spec is `closed` while its item's state is completed or cancelled. It leaves the lists
+  above, but opens by address, with `fields=spec` and in item search. Reopening the item makes it a
+  `draft` again with the baseline it had.
+
+A failure here is logged and never breaks the write it follows.
+
+**Importing specs** (`importing.py`) from the descriptions of a project's open items, epics included:
+
+```bash
+python manage.py import_specs --workspace acme --project KEY --as member@example.com --dry-run
+```
+
+Under the headings Goal, Behaviour, Must hold, Out of scope and Done (a heading, or a paragraph that
+starts with the bold name and a colon), each paragraph and top bullet becomes an entry, word for word,
+unconfirmed, in one applied revision by the `--as` account. That account needs to be in the project. The
+output lists every open item with what was found, and:
+
+- any other heading, whose text is not copied;
+- a statement stored as `text`: a must hold that gives no reason, or one over 400 characters. The reason
+  is the statement's own words from "because" or ", so" on.
+
+The description keeps all its text, under a new first line that points at the spec. An item that has
+already started gets the import as its baseline. An item whose spec has any entry is skipped, so it can
+run again. Each item is imported whole or not at all. A dry run does the same work and undoes it. It
+writes no activity rows, so nobody is notified.
 
 **Revisions** (`revisions.py`, `operations.py`), under `knowledge/revisions/` on the same two roots.
 `POST` proposes a change to one doc:
@@ -902,7 +940,9 @@ API token, project), then checks cross-service flows:
   isn't there, a bad address. Then an agent's revision waits, the owner accepts it, and the entry
   and its feed row are there. Setup names the owner in `tests/e2e/.config/step-effects.json`, which
   the compose file mounts into the API. Then an agent's Approve on a step listing three entries confirms
-  none of them, and the owner's confirms all three.
+  none of them, and the owner's confirms all three. A new item's spec reads empty, then shows a proposed
+  entry in `fields=spec` and in search; with no celery worker, creating it by the hook, its baseline and
+  its closing are covered in pytest.
 - `tests/activity-feed.test.ts`: the workspace feed: a new reader, ack then an empty wait, a step
   waking a held request, and a plain request served while more feed requests are held than there
   are workers.
