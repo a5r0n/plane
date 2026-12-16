@@ -6,9 +6,9 @@
 
 import os
 
-# squadron: each pytest-xdist worker gets its own Redis database; tests clear keys by pattern
+# squadron: each pytest-xdist worker gets its own Redis database, from 1 up: conftest.py empties it
 if os.environ.get("PYTEST_XDIST_WORKER") and os.environ.get("REDIS_URL"):
-    _db = os.environ["PYTEST_XDIST_WORKER"].removeprefix("gw")
+    _db = int(os.environ["PYTEST_XDIST_WORKER"].removeprefix("gw")) + 1  # 0 is the default one
     os.environ["REDIS_URL"] = f"{os.environ['REDIS_URL'].rstrip('/')}/{_db}"
 
 from .common import *  # noqa

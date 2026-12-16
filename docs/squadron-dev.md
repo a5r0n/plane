@@ -68,7 +68,7 @@ Backend (a separate throwaway stack on tmpfs; stop the dev stack first to save R
 
 ```bash
 docker compose stop
-docker compose -f docker-compose-test.yml run --rm --build api-tests pytest -m unit   # or plain `pytest` for the full suite
+docker compose -f docker-compose-test.yml run --rm --build api-tests pytest -m unit   # or `pytest -n auto --maxprocesses 8` for the full suite
 docker compose -f docker-compose-test.yml down -v
 ```
 

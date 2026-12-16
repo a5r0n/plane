@@ -1,6 +1,6 @@
-**Edit:** `REDIS_URL` gets the pytest-xdist worker's number as its database
+**Edit:** under pytest-xdist, `REDIS_URL` gets a database of the worker's own, from 1 up
 
-**Why:** Tests clear Redis keys by pattern, so workers sharing a database delete each other's keys
+**Why:** Tests clear Redis keys by pattern, so workers sharing a database delete each other's keys; `conftest.py` empties a worker's database before each test, so it must never be 0, the one a dev stack uses
 
 **Edit:** `PASSWORD_HASHERS` is MD5 only
 
