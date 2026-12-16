@@ -548,13 +548,13 @@ def test_an_agent_cannot_change_the_policy(team, world, say):  # noqa: F811
     lands(team.agent.propose("charter", {**RULE, "section": "Rules"}), 0, "charter")
 
 
-def test_the_policy_holds_todays_rules(team, workspace):  # noqa: F811
+def test_the_policy_reads_back_as_the_owner_wrote_it(team, workspace):  # noqa: F811
     assert read(team.agent).status_code == 404
     ok(team.owner.propose("levels", change(levels_policy(team.wingman.user.id))), "applied")
     held_now = read(team.agent).json()["policy"]
     limits = held_now["l0"]
-    assert (limits["repos"], limits["max_lines"]) == (["squadron"], 99)
-    assert limits["paths"] == ["skills/", "docs/", "tower/tests/", "*.md"]
+    assert (limits["repos"], limits["max_lines"]) == (["handbook"], 50)
+    assert limits["paths"] == ["guides/", "*.md"]
     assert {rule["id"] for rule in held_now["merge"]} == set(policy.MERGE)
     assert held_now["reviewers"] == [str(team.wingman.user.id)]
     outsider = Caller(workspace, member(workspace, "outsider"), team.route)
@@ -617,6 +617,9 @@ def test_a_bad_policy_is_refused_for_the_owner_too(team, name):  # noqa: F811
 
 def test_the_policys_address_holds_nothing_else(team):  # noqa: F811
     refused(team.owner.propose("levels", RULE), "takes only the levels operation")
+    refused(team.owner.propose("levels", {"op": "levels"}), "needs policy")
+    for bad in (None, [], "x"):
+        refused(team.owner.propose("levels", change(bad)), "policy")
     refused(team.owner.propose("charter", change(levels_policy())), "goes with a levels address")
     response = team.agent.client.get(team.agent.base.replace("revisions/", "docs/"), {"address": "levels"})
     refused(response, "read it from levels/")

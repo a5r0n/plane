@@ -70,7 +70,13 @@ FIELDS = {
     "retire": {"key": TEXT},
     "levels": {"policy": OBJECT},
 }
-NEEDS = {"add": ("kind", "section", "body"), "edit": ("key",), "supersede": ("keys", "body"), "retire": ("key",)}
+NEEDS = {
+    "add": ("kind", "section", "body"),
+    "edit": ("key",),
+    "supersede": ("keys", "body"),
+    "retire": ("key",),
+    "levels": ("policy",),
+}
 CLEARS = ("group", "overrides", "parent", "budget")  # null empties these
 # only one kind of address has the record behind these
 ONLY_ON = {"repo": "repo", "feature": "feature", "changes": "spec", "levels": "levels"}
