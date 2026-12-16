@@ -28,7 +28,8 @@ const KINDS: { key: keyof TPushKinds; title: string; description: string }[] = [
   {
     key: "needs_you",
     title: "Needs you",
-    description: "Someone assigns you, mentions you, or comments on an item assigned to you.",
+    description:
+      "Someone assigns you, mentions you, or comments on an item assigned to you, or a knowledge change waits on you.",
   },
   {
     key: "finished",

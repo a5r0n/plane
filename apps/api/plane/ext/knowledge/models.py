@@ -552,6 +552,12 @@ class Revision(KnowledgeModel):
             ),
         ]
 
+    @property
+    def waits_on(self):
+        if self.status != self.Status.PROPOSED:
+            return None
+        return "review" if self.level == 1 else "owner"
+
 
 class Citation(models.Model):
     """A comment or step note on a work item that names an entry's address."""
