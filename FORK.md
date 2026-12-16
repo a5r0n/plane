@@ -671,6 +671,7 @@ web app's session):
 - `cited-by/?address=<entry or doc>`: the comments and step notes that name it (Citations, below).
 - `levels/`: the workspace's levels policy, for any of its members. 404 when there is none, 503 when
   it can't be trusted.
+- `context/`: what applies to an item, a feature, a repo or a project (Context, below).
 
 The lists are paginated, 100 at most. A bad address or question answers 400 saying what's wrong.
 
@@ -704,6 +705,63 @@ whatever looks the spec up creates it, once the caller is known to read the item
   `draft` again with the baseline it had.
 
 A failure here is logged and never breaks the write it follows.
+
+**Context** (`context.py`), at `knowledge/context/`: the server, not the agent, says what applies to a piece
+of work. Ask with `?item=KEY-12`, or, for work with no item, `?address=` a feature's, repo's or project's. A
+repo that serves several projects takes `&project=KEY` too; without it, no project's docs apply, even if the
+caller reads only one of them.
+
+The walk (`scope.py`) collects docs in this order, the most specific first, and says why each applies:
+
+1. the item's spec, and the Goal and Must hold of those above it;
+2. designs on the item, on those above it, and on any idea one of them implements, a Done idea's too;
+3. the features it changes, then those above them;
+4. its repo's profile, then the repo group's. The repo is the item's `repo:` label, when its Repo record serves
+   the item's project. A feature asked for by address counts every repo that implements it;
+5. the project's profile and product doc, then the project group's profile;
+6. the charter;
+7. references on anything above.
+
+It starts at the matching step for an address, climbs 10 levels of items and of features, and names in
+`stopped` where it was cut. Specs of closed items, settled designs, retired docs and empty specs above the item are out of it.
+
+The answer:
+
+- `start`, `version`, and `binding`: every rule, decision, must hold, out of scope, done and open question, with
+  its address and reason, in the order above, so the first of two that disagree wins. An entry binds by its
+  kind, or by standing in a section of rules or under Open questions. A charter rule has the active entries in
+  scope that override it in `overridden_by` (never a floor rule), and `challenges` holds the pending ones.
+- `available`: `docs` (summary, status, `why`, and any `goal`), `incidents`, `sources`, `related` (open items
+  that block this one or share its parent, by title and Goal, 100 at most) and `pending` (proposals against a
+  doc in scope).
+- `over_budget`: docs with more statements than their budget.
+
+`sources` are the docs' source entries and the item's own links, each with `readable` and `required`, so an
+agent knows what it can't open. GitHub PR links and `https://claude.ai/code/session_...` links are left out. A
+link counts as required. It is readable when it points at this workspace, at the GitHub repo of a Repo record,
+or at the host of a source the charter marks readable.
+
+`version` is a hash of all the rest, with no times or citations in it. Of the order, only the docs' counts,
+since it says whose rule wins. It also moves when no knowledge changed: a sibling renamed, a link added, a proposal made. Callers who may read
+different things get different versions. `&fields=version` answers with it alone.
+
+**Readiness** (`readiness.py`): the v1 item reads take `fields=readiness`, and the web app reads
+`issues/<item id>/readiness/`. It is `{"ok", "reasons", "warnings"}`, and each reason or warning is
+`{"code", "text", "address"}`. Within an item no two share both code and address.
+
+| Code                  | Address        | Holds the item when                                                  |
+| --------------------- | -------------- | -------------------------------------------------------------------- |
+| `no_goal`, `no_done`  | null           | its spec has none, by kind or as prose in that section               |
+| `must_hold_no_reason` | the entry's    | an entry in its spec's Must hold section gives no reason             |
+| `no_repo`             | null           | none of its `repo:` labels has a Repo record that serves its project |
+| `unreadable_source`   | entry's or URL | agents can't open a required source in scope, or a link of its own   |
+| `open_question`       | the entry's    | a design in scope has an open question                               |
+| `not_baselined`       | null           | it is in a `started` state and its spec has no baseline              |
+| `no_changes`          | null           | never: it only warns that the item names no feature it changes       |
+
+An item that isn't started can't be `not_baselined`, since starting is what records the baseline. Readiness
+covers only what the caller may read: a question in a design they can't open doesn't show, so whoever
+dispatches on it must be in every project its items build on.
 
 **Importing specs** (`importing.py`) from the descriptions of a project's open items, epics included:
 
@@ -973,7 +1031,8 @@ API token, project), then checks cross-service flows:
   the compose file mounts into the API. Then an agent's Approve on a step listing three entries confirms
   none of them, and the owner's confirms all three. A new item's spec reads empty, then shows a proposed
   entry in `fields=spec` and in search; with no celery worker, creating it by the hook, its baseline and
-  its closing are covered in pytest.
+  its closing are covered in pytest. Last, the context and readiness of an item that implements an idea with a
+  design, changes a feature and links a page agents can't open; of a feature with no item; and of an ops item.
 - `tests/activity-feed.test.ts`: the workspace feed: a new reader, ack then an empty wait, a step
   waking a held request, and a plain request served while more feed requests are held than there
   are workers.

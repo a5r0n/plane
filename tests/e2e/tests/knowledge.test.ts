@@ -188,3 +188,98 @@ describe("confirming knowledge", () => {
     expect(await agent.call("GET", `knowledge/cited-by/?${query}`)).toMatchObject({ results: [{ step: cited }] });
   });
 });
+
+const add = (kind: string, section: string, body: string, more = {}) => ({ op: "add", kind, section, body, ...more });
+
+describe("context and readiness", () => {
+  const agent = new ApiClient(stack.agentKey, stack.workspaceSlug);
+  const project = `projects/${stack.projectId}/`;
+  type Row = { address: string | null; why: string; body: string; target: string; readable: boolean };
+  type Context = {
+    version: string;
+    binding: Row[];
+    available: { docs: Row[]; incidents: Row[]; sources: Row[] };
+  };
+  type Readiness = { ok: boolean; reasons: { code: string; address: string | null }[]; warnings: { code: string }[] };
+  type Item = { id: string; sequence_id: number };
+
+  // an owner's own proposal applies at once
+  const change = async (address: string, ...operations: object[]) => {
+    const made = await api.call<Revision>("POST", "knowledge/revisions/", {
+      address,
+      reason: "Asked for.",
+      operations,
+    });
+    expect(made).toMatchObject({ status: "applied" });
+  };
+  const label = async (name: string) => (await api.call<{ id: string }>("POST", `${project}labels/`, { name })).id;
+  const create = async (name: string, labels: string[] = []) => {
+    const item = await api.call<Item>("POST", `${project}work-items/`, { name, labels });
+    return { ...item, key: `E2E-${item.sequence_id}`, path: `${project}work-items/${item.id}/` };
+  };
+  const context = (query: Record<string, string>) =>
+    agent.call<Context>("GET", `knowledge/context/?${new URLSearchParams(query)}`);
+  const readiness = async (path: string) =>
+    (await agent.call<{ readiness: Readiness }>("GET", `${path}?fields=readiness`)).readiness;
+  const specify = (key: string, ...more: object[]) =>
+    change(`${key}/spec`, add("goal", "Goal", "Reports open fast."), add("done", "Done", "It opens."), ...more);
+
+  it("gives an item all that applies to it and why, and holds it for a page agents can't open", async () => {
+    await change("repo:reports/profile", {
+      op: "repo",
+      kind: "code",
+      github: "acme/reports",
+      default_branch: "main",
+      add_projects: ["E2E"],
+    });
+    await change(
+      "feature:E2E/reports",
+      { op: "feature", name: "Reports" },
+      add("rule", "Rules and decisions", "Never block the page.", { reason: "People wait." }),
+      add("incident", "Failure modes", "A report hung for an hour.")
+    );
+    const idea = await create("Faster reports");
+    await change(`${idea.key}/design`, add("decision", "Rules and decisions", "Cache it.", { reason: "Cheapest." }));
+
+    const item = await create("Cache the report", [await label("repo:reports")]);
+    await api.call("POST", `${item.path}relations/`, { relation_type: "implements", issues: [idea.id] });
+    await specify(item.key, { op: "changes", add: ["feature:E2E/reports"] });
+    expect(await readiness(item.path)).toEqual({ ok: true, reasons: [], warnings: [] });
+
+    const before = await context({ item: item.key });
+    const url = "https://claude.ai/artifact/plan";
+    await api.call("POST", `${item.path}links/`, { url });
+    const found = await context({ item: item.key });
+    expect(found.version).not.toBe(before.version);
+    expect(await context({ item: item.key, fields: "version" })).toEqual({ version: found.version });
+    const docs = Object.fromEntries(found.available.docs.map((doc) => [doc.address, doc.why]));
+    expect(docs).toMatchObject({
+      [`${item.key}/spec`]: `the spec of ${item.key}`,
+      [`${idea.key}/design`]: `design on ${idea.key}, which ${item.key} implements`,
+      "feature:E2E/reports": `changed by ${item.key}`,
+    });
+    expect(found.binding.map((entry) => entry.body)).toEqual(
+      expect.arrayContaining(["It opens.", "Cache it.", "Never block the page."])
+    );
+    expect(found.available.sources).toMatchObject([{ target: url, readable: false, why: `linked from ${item.key}` }]);
+    expect(await readiness(item.path)).toMatchObject({
+      ok: false,
+      reasons: [{ code: "unreadable_source", address: url }],
+    });
+  });
+
+  it("gives a feature's rules and incidents to work with no item", async () => {
+    const found = await context({ address: "feature:E2E/reports" });
+    expect(found.binding[0]).toMatchObject({ address: "feature:E2E/reports#R1", body: "Never block the page." });
+    expect(found.available.incidents).toMatchObject([{ body: "A report hung for an hour." }]);
+  });
+
+  it("finds an ops item on a system repo ready, its agents' session link aside", async () => {
+    await change("repo:cluster/profile", { op: "repo", kind: "system", add_projects: ["E2E"] });
+    const item = await create("Restart the node", [await label("repo:cluster")]);
+    await specify(item.key);
+    await api.call("POST", `${item.path}links/`, { url: "https://claude.ai/code/session_01e2e" });
+    expect(await readiness(item.path)).toMatchObject({ ok: true, reasons: [], warnings: [{ code: "no_changes" }] });
+    expect((await context({ item: item.key })).available.sources).toEqual([]);
+  });
+});

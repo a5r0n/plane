@@ -19,6 +19,8 @@ from plane.ext.knowledge.confirm_views import (
     SessionUnconfirmEndpoint,
     UnconfirmEndpoint,
 )
+from plane.ext.knowledge.context import ContextEndpoint, SessionContextEndpoint
+from plane.ext.knowledge.readiness import SessionReadinessEndpoint
 from plane.ext.knowledge.views import (
     DocEndpoint,
     EntryEndpoint,
@@ -233,6 +235,11 @@ urlpatterns = [
         ItemCustomFieldsEndpoint.as_view(http_method_names=["get", "patch"]),
         name="squadron-session-custom-fields",
     ),
+    path(
+        SESSION_PROJECT + "issues/<uuid:issue_id>/readiness/",
+        SessionReadinessEndpoint.as_view(),
+        name="squadron-session-readiness",
+    ),
     path("v1/" + KNOWLEDGE + "docs/", DocEndpoint.as_view(), name="squadron-knowledge-docs"),
     path("v1/" + KNOWLEDGE + "entries/", EntryEndpoint.as_view(), name="squadron-knowledge-entries"),
     path(KNOWLEDGE + "docs/", SessionDocEndpoint.as_view(), name="squadron-session-knowledge-docs"),
@@ -243,6 +250,7 @@ urlpatterns = [
         path(prefix + KNOWLEDGE + name + "/", view.as_view(), name=f"squadron-{label}knowledge-{name}")
         for name, v1, session in (
             ("cited-by", CitedByEndpoint, SessionCitedByEndpoint),
+            ("context", ContextEndpoint, SessionContextEndpoint),
             ("confirm", ConfirmEndpoint, SessionConfirmEndpoint),
             ("unconfirm", UnconfirmEndpoint, SessionUnconfirmEndpoint),
             ("local-marks", LocalMarkEndpoint, SessionLocalMarkEndpoint),
