@@ -5,3 +5,4 @@
 """Celery finds the fork's tasks here."""
 
 from plane.ext.github.tasks import github_ci, github_delivery, github_retry  # noqa: F401
+from plane.ext.knowledge.notify import push_revisions  # noqa: F401

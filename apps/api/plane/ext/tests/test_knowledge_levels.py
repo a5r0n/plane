@@ -351,6 +351,8 @@ def test_a_reviewer_decides_level_1(team, world):  # noqa: F811
         refused(caller.decide(first), "only an owner", 403)
     data = team.wingman.accept(first)
     assert (data["status"], data["decided_by"]) == ("applied", str(team.wingman.user.id))
+    row = Revision.objects.get(pk=first)
+    assert (row.created_by, row.updated_by) == (team.agent.user, team.wingman.user)
     refused(team.wingman.decide(second, "reject"), "needs a note")
     assert team.wingman.decide(second, "reject", note="Not true.").json()["status"] == "rejected"
     assert Entry.objects.count() == 1
@@ -684,6 +686,7 @@ def test_an_item_with_no_review_applies_its_level_1_with_the_merge(team, world, 
     merge(world.issue)
     done = team.agent.get(fact).json()
     assert (done["status"], done["decided_by"]) == ("applied", None)
+    assert done["proposed_by"] == str(team.agent.user.id)  # the merge has no user of its own
     assert Revision.objects.get(pk=rule).status == "proposed"
     row = IssueActivity.objects.get(field="knowledge")
     assert row.squadron_provenance.client_agent == "knowledge:merge"
