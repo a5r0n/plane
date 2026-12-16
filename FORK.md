@@ -808,7 +808,9 @@ dispatches on it must be in every project its items build on.
   its owner deletes only the comment it posted. Deleting a step takes its citations and local mark along, so its
   note comes back.
 - **What it shows.** A comment that others edited shows what its owner had written, from the item's history. Until
-  the worker has written that history, it shows the text as it stands.
+  the worker has written that history, it shows the text as it stands. A revision's `cause` is still checked
+  against the text as it stands, so it can't quote words that an edit replaced: record them in a revision with no
+  cause, saying where they're from in `from_source` when a new fact needs that, then mark the comment local.
 - **The purge.** When the nightly purge erases an owner's deleted comment that is still listed, `keep` first copies
   it to `KeptComment`. Once it's dealt with, only a hash of its words is left, to know a step note that says the
   same. If the copy fails, that run of the purge stops there. Plane's own activity rows hold a comment's text

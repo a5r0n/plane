@@ -264,10 +264,15 @@ def _worded_by_others(comment, writer):
 
 def _before_edits(comments, writers):
     """{comment id: what it said before others edited it}, from the history, which keeps the text an edit replaced."""
-    touched = [comment.pk for comment in comments if _worded_by_others(comment, writers[comment.pk])]
+    touched = {c.pk: c.issue_id for c in comments if _worded_by_others(c, writers[c.pk])}
     if not touched:
         return {}
-    rows = IssueActivity.objects.filter(field="comment", verb="updated", old_identifier__in=touched)
+    rows = IssueActivity.objects.filter(
+        issue__in=set(touched.values()),  # the index
+        field="comment",
+        verb="updated",
+        old_identifier__in=touched,
+    )
     before = {}
     for row in rows.order_by("created_at", "id"):
         if row.actor_id != writers[row.old_identifier]:
