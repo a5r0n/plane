@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-"""`fields=spec,readiness` on the v1 work item reads: each item's spec, as the doc read shows it, and whether
-it's ready to work on."""
+"""`fields=spec,readiness,foldback` on the v1 work item reads: each item's spec, as the doc read shows it, whether
+it's ready to work on, and what it learned that no doc records yet."""
 
 from rest_framework import status
 
 from plane.ext.knowledge.access import Reader
+from plane.ext.knowledge.foldback import foldback
 from plane.ext.knowledge.readiness import readiness
 from plane.ext.knowledge.views import docs_data
 from plane.utils.core import set_use_read_replica
@@ -21,7 +22,11 @@ def _readiness(reader, pks):
     return {str(pk): data for pk, data in readiness(reader, pks).items()}
 
 
-FIELDS = {"spec": _specs, "readiness": _readiness}  # each gives {item id: its value}
+def _foldback(reader, pks):
+    return {str(pk): data for pk, data in foldback(reader, pks).items()}
+
+
+FIELDS = {"spec": _specs, "readiness": _readiness, "foldback": _foldback}  # each gives {item id: its value}
 
 
 class KnowledgeFieldsMixin:

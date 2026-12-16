@@ -84,8 +84,8 @@ def _note_writer(step):
     return None
 
 
-def find(reader, data):
-    """The Cause `data` names, among the items the caller reads."""
+def find(reader, data, gone=False):
+    """The Cause `data` names, among the items the caller reads. `gone` takes a deleted or wordless comment too."""
     if not isinstance(data, dict) or not set(data) <= {"comment", "step", "quote"}:
         raise RevisionError('cause takes "comment" or "step", and "quote"')
     if ("comment" in data) == ("step" in data):
@@ -99,11 +99,12 @@ def find(reader, data):
     except ValueError:
         raise RevisionError(f"{data[name]!r} is not a {name} id") from None
     model = IssueComment if name == "comment" else WorkItemStep
-    row = model.objects.filter(pk=pk, issue__in=reader.issues()).select_related("issue").first()
+    rows = model.all_objects if gone and name == "comment" else model.objects
+    row = rows.filter(pk=pk, issue__in=reader.issues()).select_related("issue").first()
     if row is None:
         raise RevisionError(f"no {name} {pk} that you can read")
     cause = Cause(row.issue, quote=quote.strip(), **{name: row})
-    if not cause.text.strip():
+    if not cause.text.strip() and not (gone and cause.comment):
         raise RevisionError(f"{name} {pk} holds no words")
     return cause
 
@@ -111,3 +112,10 @@ def find(reader, data):
 def is_owners_word(cause):
     writer = cause.writer()
     return writer is not None and identities.is_owner(writer)
+
+
+def is_owners(cause):
+    """Whether an owner wrote it, even if someone edited or deleted it since: theirs to keep, not their word."""
+    if cause.comment is None:
+        return is_owners_word(cause)
+    return cause.comment.external_source != WAIT_SOURCE and identities.is_owner(cause.comment.actor_id)

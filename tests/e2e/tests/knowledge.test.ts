@@ -283,3 +283,43 @@ describe("context and readiness", () => {
     expect((await context({ item: item.key })).available.sources).toEqual([]);
   });
 });
+
+describe("an item's foldback list", () => {
+  const agent = new ApiClient(stack.agentKey, stack.workspaceSlug);
+  const project = `projects/${stack.projectId}/`;
+  type Answer = { comment: string; text: string; mark: { route: string; body: object } };
+  type Foldback = { empty: boolean; problem: string | null; answers: Answer[] };
+
+  it("holds the owner's comment until a revision cites it", async () => {
+    const states = await api.call<{ results: { id: string; group: string }[] }>("GET", `${project}states/`);
+    // created started: with no worker in the stack, a move would leave no row to count from
+    const state = states.results.find((one) => one.group === "started")?.id;
+    const item = await api.call<{ id: string }>("POST", `${project}work-items/`, { name: "Fold back", state });
+    const path = `${project}work-items/${item.id}/`;
+    const foldback = async () => (await agent.call<{ foldback: Foldback }>("GET", `${path}?fields=foldback`)).foldback;
+    const comment = (caller: ApiClient, text: string) =>
+      caller.call<{ id: string }>("POST", `${path}comments/`, { comment_html: `<p>${text}</p>` });
+    expect(await foldback()).toMatchObject({ empty: true, problem: null, answers: [] });
+
+    const said = await comment(api, "Exports always use commas.");
+    const aside = await comment(api, "Skip it this time.");
+    await comment(agent, "Understood.");
+    const before = await foldback();
+    expect(before.empty).toBe(false);
+    expect(before.answers.map((row) => row.comment)).toEqual([said.id, aside.id]);
+
+    const revision = await agent.call<Revision>("POST", "knowledge/revisions/", {
+      address: "project:E2E/profile",
+      reason: "The owner said so.",
+      operations: [add("fact", "Labels and states", "Exports use commas.")],
+      cause: { comment: said.id, quote: "Exports always use commas." },
+    });
+    expect(revision).toMatchObject({ status: "applied" });
+    const after = await foldback();
+    expect(after.answers.map((row) => row.comment)).toEqual([aside.id]);
+
+    const { route, body } = after.answers[0].mark;
+    await agent.call("POST", `knowledge/${route}/`, body);
+    expect(await foldback()).toMatchObject({ empty: true, answers: [] });
+  });
+});

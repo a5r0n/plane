@@ -763,6 +763,57 @@ An item that isn't started can't be `not_baselined`, since starting is what reco
 covers only what the caller may read: a question in a design they can't open doesn't show, so whoever
 dispatches on it must be in every project its items build on.
 
+**Foldback** (`foldback.py`): what an item learned that no doc records yet. The v1 item reads take
+`fields=foldback`, and the web app reads `issues/<item id>/foldback/`. It is `{"since", "empty", "problem",
+"answers", "sources", "docs", "designs"}`. Each row of the first three lists has a `mark`: the route under
+`knowledge/` and the body to `POST` there when nothing else takes the row off.
+
+| List      | Holds                                                                                      | A row leaves when                                                                   |
+| --------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| `answers` | every comment and step note an owner account wrote since the item first started            | a proposed or applied revision names it as its `cause`, or it is marked             |
+| `sources` | sources of the docs of the features it changes, in a repo that isn't its `repo:` label's   | it is marked: nothing to change, or the URL of what deals with it                   |
+| `docs`    | each feature it changes whose doc has a `public_docs` source                               | it is marked: no user-visible change, or the docs PR's URL                          |
+| `designs` | the unsettled design of an idea it implements, while it is the last open item that does so | a revision that settles the design is proposed or applied, or it's not the last one |
+
+- **Since.** The item's first move into a `started` state, from its activity rows. A later baseline never moves
+  it. An item that had started before its first known move counts from its creation. One that never started has
+  no `since` and no answers.
+- **Nothing else clears the owner's words.** Other words put a row back, and so does rejecting the revision. A
+  comment that someone else edits, or anyone deletes, stays, and so does a note that was replaced or whose step
+  was deleted; `changed` says which (`edited`, `deleted`, `purged`, `replaced`). When the nightly purge erases
+  an owner's deleted comment, `keep` first copies it to `KeptComment`. Deleting a step takes its citations and
+  local mark along, so its note comes back.
+- A note that its step also posted as a comment is listed once, as the comment; citing or marking either counts.
+- While the identity config can't be read, `problem` says so and `empty` is false.
+- A reader gets only the rows they may read, but `empty` covers all of them, so it can be false with no row shown.
+- A design can appear after the item was folded back: the last open implementer lists it only once the others
+  are closed. Read the list again right before closing an item.
+
+`foldback.is_empty(item id)` answers for the server, with no reader. These writes can change its answer:
+
+| Write                                                                       | Activity row on the item          |
+| --------------------------------------------------------------------------- | --------------------------------- |
+| a comment or step note; the item's own state, relation or label             | yes                               |
+| an applied revision of the item's own spec, such as its `changes`           | yes                               |
+| a foldback mark or a local mark, set or taken back                          | none                              |
+| a proposed or rejected revision, whatever its doc                           | none                              |
+| an applied revision of any other doc: a feature's sources, a design settled | one with no item, in each project |
+| another implementer closed, reopened, deleted, or its relation changed      | on that item, or on the idea      |
+| the identity config, a Repo record's `github`                               | none, or one with no item         |
+
+**Foldback marks** (`FoldbackMark`), at `knowledge/foldback-marks/`. `POST`, from any member who may propose,
+takes `item` (`"KEY-12"`), one of those below, and maybe `url`. `"done": false` takes the mark back. `GET
+?item=KEY-12` lists an item's marks.
+
+| Names the row                              | `url`                          |
+| ------------------------------------------ | ------------------------------ |
+| `"source": <entry address>`                | any web address, or none       |
+| `"feature": <feature address>`             | a GitHub pull request, or none |
+| `"note": <activity id>, "step": <step id>` | not taken                      |
+| `"purged": <the id the comment had>`       | not taken                      |
+
+An owner's comment is marked through `local-marks/` (Local marks, below), and so can a step's current note be.
+
 **Importing specs** (`importing.py`) from the descriptions of a project's open items, epics included:
 
 ```bash
@@ -946,8 +997,9 @@ it again. A failure while citing or confirming is logged and never breaks the co
 
 **Local marks** (`LocalMark`), at `knowledge/local-marks/`: an owner's comment or step note that matters
 only to its item. `POST` takes `{"comment": <id>}` or `{"step": <id>}`, from any member who may propose, and
-`"local": false` takes the mark back. A mark keeps the text it was put on and stops counting
-(`LocalMark.stands`) once that changes. `GET ?item=KEY-12` lists those that stand.
+`"local": false` takes the mark back. A comment someone else edited, or that was deleted, can be marked too. A
+mark keeps the text it was put on and stops counting (`LocalMark.stands`) once that changes. `GET ?item=KEY-12`
+lists those that stand.
 
 **Feed rows.** An applied revision writes activity rows with field `knowledge`: on the item for a
 spec, else one with no item in each project the doc reaches, archived ones aside. `new_value` holds
@@ -1031,8 +1083,10 @@ API token, project), then checks cross-service flows:
   the compose file mounts into the API. Then an agent's Approve on a step listing three entries confirms
   none of them, and the owner's confirms all three. A new item's spec reads empty, then shows a proposed
   entry in `fields=spec` and in search; with no celery worker, creating it by the hook, its baseline and
-  its closing are covered in pytest. Last, the context and readiness of an item that implements an idea with a
+  its closing are covered in pytest. Next, the context and readiness of an item that implements an idea with a
   design, changes a feature and links a page agents can't open; of a feature with no item; and of an ops item.
+  Then the foldback list of an item created already started: the owner's comment is on it until an agent's
+  revision cites it. With no worker there is no state history or baseline; pytest covers those.
 - `tests/activity-feed.test.ts`: the workspace feed: a new reader, ack then an empty wait, a step
   waking a held request, and a plain request served while more feed requests are held than there
   are workers.
