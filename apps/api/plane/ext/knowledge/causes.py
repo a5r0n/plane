@@ -114,8 +114,14 @@ def is_owners_word(cause):
     return writer is not None and identities.is_owner(writer)
 
 
+def posted_by(comment, owners):
+    """The owner who posted it, or None. Its description keeps who sent it, as an edit can name another `actor`."""
+    sent_by = comment.description.created_by_id if comment.description else None
+    return next((pk for pk in (comment.actor_id, sent_by) if str(pk) in owners), None)
+
+
 def is_owners(cause):
     """Whether an owner wrote it, even if someone edited or deleted it since: theirs to keep, not their word."""
     if cause.comment is None:
         return is_owners_word(cause)
-    return cause.comment.external_source != WAIT_SOURCE and identities.is_owner(cause.comment.actor_id)
+    return posted_by(cause.comment, identities.owners()) is not None

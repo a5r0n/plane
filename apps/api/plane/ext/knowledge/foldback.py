@@ -13,6 +13,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from django.db.models import Q
 from django.utils.html import strip_tags
 
 from plane.db.models import Description, Issue, IssueActivity, IssueComment, IssueLabel, IssueRelation
@@ -21,7 +22,7 @@ from plane.ext.effects.plugins import WAIT_SOURCE
 from plane.ext.epics.scope import epic_scope
 from plane.ext.knowledge import identities, specs
 from plane.ext.knowledge.addresses import AddressError, parse
-from plane.ext.knowledge.causes import Cause, _bare
+from plane.ext.knowledge.causes import Cause, _bare, posted_by
 from plane.ext.knowledge.citations import steps_of
 from plane.ext.knowledge.models import Doc, Entry, FeatureChange, FoldbackMark, KeptComment, LocalMark, Repo, Revision
 from plane.ext.knowledge.scope import LABEL, LARGE, address_of_feature, name_of
@@ -210,28 +211,55 @@ def _standing():
 
 
 def _comments(found, owners):
-    comments = IssueComment.all_objects.filter(issue__in=found, actor__in=owners).select_related("description")
-    comments = list(comments.exclude(external_source=WAIT_SOURCE).order_by("created_at", "id"))
+    comments = IssueComment.all_objects.filter(
+        Q(actor__in=owners) | Q(description__created_by__in=owners), issue__in=found
+    )
+    comments = list(comments.select_related("description").order_by("created_at", "id"))
+    waits = _by_waits(comments)
+    comments = [comment for comment in comments if comment.pk not in waits]
     cited = defaultdict(list)
     for pk, at in _standing().filter(cause_comment__in=comments).values_list("cause_comment_id", "created_at"):
         cited[pk].append(at)
     marked = dict(LocalMark.objects.filter(comment__in=comments).values_list("comment_id", "text"))
     for comment in comments:
-        at = said_at(comment)
+        at, writer = said_at(comment), posted_by(comment, owners)
         changed = None
         if comment.deleted_at:
             changed = "deleted"
-        elif comment.updated_by_id not in (None, comment.actor_id):
+        elif comment.actor_id != writer or comment.updated_by_id not in (None, writer):
             changed = "edited"
         yield Said(
             comment.issue_id,
-            comment.actor_id,
+            writer,
             at,
             Cause(None, comment=comment).text,
             any(when >= at for when in cited[comment.pk]) or marked.get(comment.pk) == comment.comment_html,
             changed,
             comment=comment.pk,
         )
+
+
+def _by_waits(comments):
+    """The ids of those that post what a wait wrote. The mark on a comment isn't enough, as any member can set it:
+    the history must hold the wait's note."""
+    marked = [comment for comment in comments if comment.external_source == WAIT_SOURCE]
+    if not marked:
+        return set()
+    rows = IssueActivity.objects.filter(
+        issue__in={comment.issue_id for comment in marked},
+        field="step",
+        squadron_provenance__client_agent__startswith="wait:",
+    )
+    notes = defaultdict(list)
+    for row in rows:
+        for step in steps_of(row.new_value).values():
+            notes[row.issue_id, _bare(step["note"])].append(row.created_at)
+    return {
+        comment.pk
+        for comment in marked
+        for at in notes[comment.issue_id, _bare(Cause(None, comment=comment).text)]
+        if timedelta(0) <= said_at(comment) - at <= TWIN
+    }
 
 
 def _purged(found, owners):
@@ -289,9 +317,8 @@ def keep(sender, instance, origin=None, **kwargs):
     """Before a comment is erased for good, keep what an owner said in it. If this fails, so does the erasing."""
     if getattr(origin, "model", type(origin)) not in (IssueComment, Description):
         return  # its item or project is erased with it
-    if not instance.actor_id or instance.external_source == WAIT_SOURCE:
-        return
-    if identities.readable() and not identities.is_owner(instance.actor_id):
+    writer = posted_by(instance, identities.owners()) if identities.readable() else instance.actor_id
+    if writer is None or _by_waits([instance]):
         return
     at = said_at(instance)
     recorded = Revision.objects.filter(
@@ -300,7 +327,7 @@ def keep(sender, instance, origin=None, **kwargs):
     local = LocalMark.objects.filter(comment=instance, text=instance.comment_html)
     values = {
         "issue_id": instance.issue_id,
-        "actor_id": instance.actor_id,
+        "actor_id": writer,
         "text": instance.comment_html,
         "said_at": at,
         "cleared": recorded.exists() or local.exists(),

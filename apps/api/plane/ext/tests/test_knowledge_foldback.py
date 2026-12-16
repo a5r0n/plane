@@ -259,11 +259,38 @@ def test_a_comment_with_no_words_is_listed_and_can_be_marked(team, item, say):
     assert read(team.agent, item)["empty"] is True
 
 
-def test_a_wait_is_not_the_owner_speaking(team, item, say, path):
-    said = say(team.owner, item, "CI passed.")
-    IssueComment.objects.filter(pk=said.pk).update(external_source="squadron:wait")
-    step = path.step(team.owner)
+def test_a_wait_is_not_the_owner_speaking(team, item, path):
+    """Its note, and the comment that posts it, are under the account whose change ended the wait."""
+    step = path.step(team.owner, detail="on done: comment")
     write_step(item, step, {"status": "done", "note": "CI passed."}, team.owner.user.id, "wait:ci")
+    posted = IssueComment.objects.get(issue=item)
+    assert (posted.actor, posted.external_source) == (team.owner.user, "squadron:wait")
+    assert read(team.agent, item)["empty"] is True
+    purge(posted)
+    assert read(team.agent, item)["empty"] is True
+
+
+def test_no_edit_passes_it_off_as_anothers(team, item, say):
+    """v1 lets any member set a comment's source, and the web app lets an admin set its actor too."""
+    ProjectMember.objects.filter(member=team.agent.user).update(role=20)
+    said = say(team.owner, item, WORDS)
+    forged = {"external_source": "squadron:wait", "actor": str(team.agent.user.id)}
+    response = team.agent.client.patch(comment_url(team.agent, said), forged, format="json")
+    assert response.status_code == 200, response.content
+    said.refresh_from_db()
+    assert said.external_source == "squadron:wait"
+    assert (said.actor == team.agent.user) is (team.route == "session")
+    (row,) = read(team.agent, item)["answers"]
+    assert (row["text"], row["by"], row["changed"]) == (WORDS, str(team.owner.user.id), "edited")
+    purge(said)
+    (row,) = read(team.agent, item)["answers"]
+    assert (row["text"], row["by"], row["changed"]) == (WORDS, str(team.owner.user.id), "purged")
+
+
+def test_a_comment_forged_in_the_owners_name_is_not_listed(team, item, say):
+    if team.route != "v1":
+        pytest.skip("only v1 takes created_by")
+    say(team.agent, item, WORDS, created_by=str(team.owner.user.id))
     assert read(team.agent, item)["empty"] is True
 
 
@@ -354,6 +381,15 @@ def test_a_replaced_note_stays_listed(team, item, path):
     assert texts(team.agent, item) == [WORDS]
     assert mark(team.agent, item, rows[0]).status_code == 200
     assert read(team.agent, item)["empty"] is True
+
+
+def test_citing_the_note_that_replaced_it_does_not_take_it_off(team, item, path):
+    step = path.step(team.owner)
+    path.change(team.owner, step, note=WORDS)
+    path.change(team.agent, step, note="Everything ships by tag.")
+    cause = {"step": str(step.pk), "quote": "ships by tag"}
+    ok(team.agent.propose("charter", FACT, cause=cause), "applied")
+    assert texts(team.agent, item) == [WORDS]
 
 
 def test_a_note_outlives_its_step(team, item, path):
@@ -477,6 +513,16 @@ def test_only_the_last_open_implementer_lists_the_design(team, item, idea, proje
     assert read(team.agent, item)["designs"] == []
 
 
+def test_an_open_epic_counts_on_the_list(team, item, idea, project, states):
+    """The list hides epics, and whether one is still open must show through it."""
+    if team.route != "v1":
+        pytest.skip("the web app reads one at a time")
+    relate(idea, make_issue(project, "Other", state=states["doing"], epic=True), "implemented_by")
+    url = f"/api/v1/workspaces/{team.workspace.slug}/projects/{project.id}/work-items/"
+    (row,) = results(team.agent.client.get(url, {"fields": "id,foldback"}))
+    assert row["id"] == str(item.id) and row["foldback"]["designs"] == []
+
+
 def test_settling_the_design_takes_it_off(team, item, idea):
     doc = Doc.objects.get(kind="design", issue=idea)
     settle = {"op": "doc", "status": "settled"}
@@ -531,6 +577,8 @@ def test_a_mark_says_what_is_wrong(team, item, feature, say, other_project):
     refused(send(note="x", step="y"), "has no such note")
     refused(call(team.agent, "post", "foldback-marks", {"item": "EP-999", "source": source}), "no item")
     ProjectMember.objects.filter(project=item.project, member=team.agent.user).update(role=5)
+    type(item.project).objects.filter(pk=item.project_id).update(guest_view_all_features=True)
+    assert read(team.agent, item)["sources"]  # a guest who sees everything still marks nothing
     refused(send(source=source), "no item")
     assert not FoldbackMark.objects.exists()
 
