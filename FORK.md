@@ -401,6 +401,7 @@ kinds for all their devices. Each kind is on until switched off (`squadron_ext_p
 
 - **Needs you** (`needs_you`): someone else assigned you (also when the item is created already
   assigned), mentioned you in the description or a comment, or commented on an item assigned to you.
+  For an owner account, also knowledge revisions that wait on it (below).
 - **Finished** (`finished`): an item you created or follow (assigned, commented, watching) moved to
   a `completed` or `cancelled` state.
 - **Finished in projects I lead** (`lead_finished`): the same move on any other item in a project
@@ -449,6 +450,17 @@ worker running. It loads `icon` and `badge` only from addresses on its own origi
 same-origin static files in `public/push/`) and keeps the app icon otherwise. nginx serves it with
 `Cache-Control: no-cache`, and the app calls `registration.update()` on every load, so a changed
 worker reaches devices without turning push off and on.
+
+**Knowledge revisions** (`plane/ext/knowledge/notify.py`). A revision that starts to wait on the owner,
+when it's proposed or when its level rises at an accept or a merge, joins its batch: one workspace,
+proposing account and `X-Client-Session` (none counts as one session). The batch's first revision
+opens a 10-minute window, held in Redis, and one push goes out when it closes, so the owner hears up
+to 10 minutes late. It covers what still waits by then, or isn't sent. It goes to each active owner account
+(see Identities) that can read the revisions, has Needs you on and didn't propose them. The title is
+`Knowledge inbox` and the body `Needs you: Ana proposes 3 changes: charter, repo:api/profile`, with no
+text of theirs. Its tag is the batch, and tapping it opens `/<slug>/knowledge/inbox/`. Redis or the
+queue being down never fails a proposal: with the queue down, the revision waits for the session's next
+window; with Redis down, its push is lost.
 
 Configuration: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (raw P-256 keys, base64url) and
 `VAPID_SUBJECT` (`mailto:` or `https:` contact) in the API and worker env. With any of them unset,
@@ -709,7 +721,7 @@ project, guests aside, and only what the caller can read can be named.
 
 A proposal is applied and rolled back, so one that can't apply answers 400 with the reason. Each
 operation keeps `before`, what it changes as it stood. The answer's `status` is `applied`, or
-`proposed` with `waits_on`: `"review"` at level 1, else `"owner"`. `POST <id>/decide/` takes
+`proposed` with `waits_on`: `"review"` at level 1, else `"owner"`, who gets a push (see Web Push). `POST <id>/decide/` takes
 `{"decision": "accept"}` or `{"decision": "reject", "note": ...}`, from an owner account, or at level 1
 a reviewer account (below). When what a revision changes has changed since, accepting answers 409 and
 it stays proposed.

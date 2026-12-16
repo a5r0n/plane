@@ -125,7 +125,7 @@ def revision_data(reader, rows):
             "status": row.status,
             "level": row.level,
             "rules": row.rules,
-            "waits_on": waits_on(row),
+            "waits_on": row.waits_on,
             "item": items.get(row.item_id),
             "plan": plan_of(row),
             "reason": row.reason,
@@ -145,12 +145,6 @@ def revision_data(reader, rows):
         }
         for row in rows
     ]
-
-
-def waits_on(row):
-    if row.status != Revision.Status.PROPOSED:
-        return None
-    return "review" if row.level == 1 else "owner"
 
 
 def moment(params, name):

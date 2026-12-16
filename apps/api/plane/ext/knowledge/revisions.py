@@ -12,7 +12,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from plane.db.models import Issue, IssueActivity, Project
-from plane.ext.knowledge import approvals, causes, confirming, identities, levels, operations
+from plane.ext.knowledge import approvals, causes, confirming, identities, levels, notify, operations
 from plane.ext.knowledge.access import Reader
 from plane.ext.knowledge.addresses import AddressError, parse
 from plane.ext.knowledge.models import Entry, Revision
@@ -160,6 +160,8 @@ def propose(request, reader, writer, workspace, body):
         revision.projects.set(reached)
         if applies:
             write_rows(revision, edit, reached, request.user.id, request)
+        elif revision.waits_on == "owner":
+            notify.waits(revision)
     return revision
 
 
@@ -243,14 +245,15 @@ def _apply(revision, writer, decider, as_owner, actor_id, request=None):
         if level not in (0, 1):
             transaction.savepoint_rollback(trial)
             revision.rules, revision.level = rules, level
-            revision.save()
+            revision.save(disable_auto_set_user=request is None)  # a merge has no user: keep the proposer
+            notify.waits(revision)
             return False
     transaction.savepoint_commit(trial)
     _applied(revision, edit, done, decider)
     if as_owner:
         confirming.touched(edit)
     reached = edit.reached_before | edit.reach()
-    revision.save()
+    revision.save(disable_auto_set_user=request is None)
     revision.projects.set(reached)
     write_rows(revision, edit, reached, actor_id, request)
     return True
