@@ -147,6 +147,23 @@ def test_a_plain_paragraph_that_may_be_a_heading_is_copied_and_named():
     )
 
 
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Behaviour: the card shows text.",
+        "<strong>Out of scope</strong> for now: printing.",
+        "<strong>Done</strong> (after deploy)",
+        "must hold, always",
+    ],
+)
+def test_what_opens_with_a_section_name_is_copied_and_named(label):
+    text = BeautifulSoup(label, "html.parser").get_text()
+    assert read(f"<h2>Goal</h2><p>A.</p><p>{label}</p><ul><li>Done later.</li></ul>") == (
+        [("Goal", "A."), ("Goal", text), ("Goal", "Done later.")],
+        [f"copied, but may be a heading: Goal: {text!r}"],
+    )
+
+
 def test_what_has_no_words_is_named():
     assert read('<h2>Goal</h2><p>A.</p><p><img src="x"></p><p>Then.</p>') == (
         [("Goal", "A."), ("Goal", "Then.")],

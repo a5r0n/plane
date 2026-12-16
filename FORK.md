@@ -711,14 +711,17 @@ A failure here is logged and never breaks the write it follows.
 python manage.py import_specs --workspace acme --project KEY --as member@example.com --dry-run
 ```
 
-Under the headings Goal, Behaviour, Must hold, Out of scope and Done (a heading, or a paragraph that
-starts with the bold name and a colon), each paragraph and top bullet becomes an entry, word for word,
-unconfirmed, in one applied revision by the `--as` account. That account needs to be in the project. The
+Under the headings Goal, Behaviour, Must hold, Out of scope and Done, each paragraph and top bullet
+becomes an entry, word for word, unconfirmed, in one applied revision by the `--as` account. A heading is
+an `h1` to `h6`, a paragraph that starts with the name in bold and a colon, or one that holds only the
+name, bold or not. That account needs to be in the project. The
 output lists every open item with what was found, and:
 
-- any other heading, whose text is not copied, up to the next one it knows. A paragraph that starts bold
-  and has a colon outside the bold, such as "**Done** (after deploy):", counts as one;
-- a plain paragraph that ends with a colon. It is copied, but may be a heading;
+- any other heading, whose text is not copied, up to the next one it knows. So is a paragraph that starts
+  bold when it is all bold, when a colon ends the bold or comes right after it or after a bracketed note,
+  or when the paragraph ends with a colon, such as "**Done** (after deploy):";
+- any other paragraph that ends with a colon or opens with a section's name, such as "Behaviour: it
+  opens." It is copied into the section it stands in, but may be a heading;
 - a statement stored as `text`: a must hold that gives no reason, or one over 400 characters. The reason
   is the statement's own words from "because" or ", so" on.
 

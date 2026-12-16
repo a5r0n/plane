@@ -29,6 +29,7 @@ KINDS = {
     "Done": "done",
 }
 SECTIONS = {name.lower(): name for name in KINDS}
+OPENS_WITH_NAME = re.compile(rf"({'|'.join(KINDS)})\b", re.IGNORECASE)
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 LISTS = ("ul", "ol")
 WRAPPERS = {"div", "section", "article"}
@@ -144,7 +145,7 @@ def read(markup):
             text = _clean(_words(unit))
             if text:
                 found.append((section, text))
-            if text.endswith(":") and not is_list:
+            if not is_list and (text.endswith(":") or OPENS_WITH_NAME.match(text)):
                 notes.append(f"copied, but may be a heading: {section}: {text[:80]!r}")
     return found, notes
 
