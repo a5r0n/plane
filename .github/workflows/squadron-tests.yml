@@ -50,7 +50,10 @@ jobs:
             api-tests.cache-from=type=gha,scope=backend
       - name: Run tests
         if: steps.scope.outputs.run != 'false'
-        run: docker compose -f docker-compose-test.yml up --no-build --abort-on-container-exit --exit-code-from api-tests
+        # Compose can exit 0 when a service dies before the tests start, so pytest's report must be there too.
+        run: |
+          docker compose -f docker-compose-test.yml run --rm -e PYTEST_ADDOPTS=--junitxml=/code/junit.xml api-tests
+          grep -q '<testcase' apps/api/junit.xml
       - name: Tear down
         if: always() && steps.scope.outputs.run != 'false'
         run: docker compose -f docker-compose-test.yml down -v
@@ -90,13 +93,15 @@ jobs:
       # Fork migrations must apply, undo and re-apply; no model change may lack a migration (FORK.md).
       - name: Check migrations
         if: steps.scope.outputs.run != 'false'
-        run: >-
+        run: |
           docker compose -f docker-compose-test.yml run --rm api-tests sh -c '
-          set -e;
-          python manage.py migrate --no-input;
-          python manage.py makemigrations --check --dry-run db squadron_ext;
-          python manage.py migrate squadron_ext zero --no-input;
-          python manage.py migrate squadron_ext --no-input'
+            set -e
+            python manage.py migrate --no-input
+            python manage.py makemigrations --check --dry-run db squadron_ext
+            python manage.py migrate squadron_ext zero --no-input
+            python manage.py migrate squadron_ext --no-input
+            touch migrations-checked'
+          test -f apps/api/migrations-checked # as above: Compose's exit code alone isn't proof
       - name: Tear down
         if: always() && steps.scope.outputs.run != 'false'
         run: docker compose -f docker-compose-test.yml down -v

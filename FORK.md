@@ -870,7 +870,9 @@ before each test, because the order of tests on a worker varies. RabbitMQ and Mi
 test settings also use a fast password hasher, because nearly every test creates a user.
 
 The image is `Dockerfile.api`, the one the E2E job builds. CI reads E2E's layer cache and never writes
-to it; `requirements/test.txt` is installed when the container starts.
+to it; `requirements/test.txt` is installed when the container starts. Both jobs also check for a file
+the container writes when it's done, because Compose can exit 0 when a service dies before the tests
+start.
 
 `docker-compose-test.yml` sets `API_KEY_RATE_LIMIT` to `100000/minute` under the `api-tests`
 service's `environment:`, which overrides the value from `apps/api/.env`, so local runs and CI get
