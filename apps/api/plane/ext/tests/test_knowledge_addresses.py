@@ -123,8 +123,12 @@ def test_listed_takes_only_what_a_line_starts_with():
     text = """Confirm charter#R9 and the rest:
 - charter#R1
   * `charter#R2`: says why
-3) EP-12/spec#M3, [charter#R4](x), charter#R5 but not charter#R8
+3) EP-12/spec#M3, [charter#R4](x), **charter#R5**.
 - [ ] charter#R6
-charter#R7
-on done: charter#R9"""
-    assert [address.key for address in listed(text)] == ["R1", "R2", "M3", "R4", "R6", "R7"]
+charter#R7 — says how
+on done: charter#R9
+charter#R9 is wrong, drop it
+- charter#R9, charter#R8 but not charter#R7
+- charter#R9, which is wrong
+- charter#R9:not a description"""
+    assert [address.key for address in listed(text)] == ["R1", "R2", "M3", "R4", "R5", "R6", "R7"]

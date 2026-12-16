@@ -11,7 +11,7 @@ import pytest
 from plane.bgtasks.issue_activities_task import issue_activity
 from plane.db.models import ProjectMember
 from plane.ext.knowledge import confirming
-from plane.ext.knowledge.models import Citation, Doc, Entry, LevelsPolicy, LocalMark
+from plane.ext.knowledge.models import Citation, Doc, Entry, LevelsPolicy, LocalMark, Revision
 from plane.ext.models import WorkItemStep
 from plane.ext.steps import write_step
 from plane.ext.tests.conftest import make_issue
@@ -314,6 +314,45 @@ def test_confirmed_words_change_by_supersede_only(team, workspace, kind, change)
     entry.refresh_from_db()
     assert (entry.status, entry.confirmed) == ("superseded", True)
     assert Entry.objects.get(status="active").confirmed is False
+
+
+SAID = [{"reason": "Mine."}, {"section": "Done"}, {"from_source": "Mine."}, {"overrides": "charter#R1"}]
+
+
+@pytest.mark.parametrize("change", SAID, ids=lambda change: next(iter(change)))
+def test_what_a_confirmed_entry_says_changes_by_the_owner_only(team, workspace, normal, say, change):  # noqa: F811
+    """Where nothing is agreed yet, under a policy that lets a reviewer decide, and on the owner's quoted words."""
+    charter(workspace, "One.")
+    LevelsPolicy.objects.create(workspace=workspace, policy=levels_policy(team.wingman.user.id, confirmed=1, rule=1))
+    spec = Doc.objects.create(workspace=workspace, kind="spec", issue=normal)
+    fields = {"doc": spec, "kind": "must_hold", "section": "Must hold", "body": "It holds.", "reason": "Why."}
+    sure, other = (Entry.objects.create(**fields, confirmed=confirmed) for confirmed in (True, False))
+    address, edit = f"EP-{normal.sequence_id}/spec", {"op": "edit", "key": sure.key, **change}
+    if "overrides" not in change:
+        ok(team.agent.propose(address, {**edit, "key": other.key}), "applied")  # an unconfirmed one is still free
+    ok(team.agent.propose(address, {"op": "edit", "key": sure.key, "watches": []}), "applied")
+    words = caused(say(team.owner, normal, "You must always say why."))
+    for more in ({}, {"cause": words}):
+        waits = ok(team.agent.propose(address, edit, **more))
+        assert (waits["level"], waits["waits_on"]) == (2, "owner")
+        assert team.wingman.decide(waits["id"], "accept").status_code == 403
+        Revision.objects.filter(pk=waits["id"]).update(level=1)  # as if it had been proposed before the confirming
+        assert team.wingman.decide(waits["id"], "accept").status_code == 403
+    before = Entry.objects.get(pk=sure.pk)
+    assert (before.reason, before.section, before.from_source) == ("Why.", "Must hold", "")
+    assert before.confirmed and before.overrides is None
+    team.owner.accept(waits["id"])
+    after = Entry.objects.get(pk=sure.pk)
+    assert after.confirmed and after.last_confirmed_at
+
+
+@pytest.mark.parametrize("change", [{"reason": "Mine."}, {"floor": False}], ids=["reason", "floor"])
+def test_a_quote_changes_no_confirmed_charter_rule(team, workspace, normal, say, change):  # noqa: F811
+    (rule,) = charter(workspace, "One.", confirmed=True, floor=True)
+    words = caused(say(team.owner, normal, "You must always say why."))
+    ok(team.agent.propose("charter", {"op": "edit", "key": "R1", **change}, cause=words))
+    after = Entry.objects.get(pk=rule.pk)
+    assert (after.reason, after.floor, after.confirmed) == (rule.reason, True, True)
 
 
 def test_a_revision_keeps_a_confirmation_made_meanwhile(team, workspace):  # noqa: F811

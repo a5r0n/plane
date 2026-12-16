@@ -743,7 +743,7 @@ apply; the policy says their levels. Those below are the ones while there is no 
 | `override`       | 2     | an entry with `overrides`, in any doc                                                                                                |
 | `rule`           | 2     | any other binding change                                                                                                             |
 | `unconfirmed`    | 2     | changing an unconfirmed binding entry                                                                                                |
-| `confirmed`      | 2     | with no `item`: changing another entry an owner confirmed                                                                            |
+| `confirmed`      | 2     | with no `item`: changing another entry an owner confirmed; with one too, or in a draft: editing what it says                         |
 | `feature_status` | 2     | a feature's status                                                                                                                   |
 | `retire`         | 2     | retiring or merging entries, retiring a doc, replacing a binding entry with one that isn't                                           |
 | `record`         | 2     | a Repo record, a doc's status or budget, a feature with no `item`, removing from `changes`, and whatever no other rule names         |
@@ -792,7 +792,8 @@ in `roles`, nobody counts as the owner: every revision stays proposed, level 0 i
 answers 503.
 
 **The owner's word** (`causes.py`) applies at once: an owner account's own proposal, or one whose
-`cause` is a comment or step note (`{"step": <step id>, "quote"}`) an owner wrote.
+`cause` is a comment or step note (`{"step": <step id>, "quote"}`) an owner wrote. A quote isn't enough to
+edit what a confirmed entry says.
 
 - A comment is the owner's when its `actor` is an owner and nobody else edited it last. `created_by`
   doesn't count, since v1 takes it from the request. A step note is its owner's when the activity
@@ -818,14 +819,17 @@ text.
 - a revision applied on their quoted comment or step note confirms the entries it adds or supersedes with.
   It doesn't confirm one it only edits, and the server can't tell whether the new words match the quote;
 - finishing a step as done confirms the entries its detail lists: those a line starts with, after an
-  optional bullet, and any more after a comma. An address inside a sentence doesn't count;
+  optional bullet, and any more after a comma. The line then ends, or a description follows a colon or a
+  spaced dash. A sentence lists none, also one that starts with an address;
 - `POST knowledge/confirm/` with `{"address": <entry>}`.
 
 A comment that only names an address cites it and confirms nothing, the owner's too: it may say the entry
 is wrong. A reviewer's accept, level 0 and a merge confirm nothing. `POST knowledge/unconfirm/` takes a
 confirmation back, from the `tower` account only, so no owner either. A confirmed text's `body` and a
 confirmed source's `target` change by `supersede`, never `edit`, or new words would keep the old
-confirmation. A failure while citing or confirming is logged and never breaks the comment or step write.
+confirmation. Any other edit of a confirmed entry, its watches aside, is level 2 whatever the policy says,
+also in a draft spec and on the owner's quoted words: it waits for an owner account, whose accept confirms
+it again. A failure while citing or confirming is logged and never breaks the comment or step write.
 
 **Local marks** (`LocalMark`), at `knowledge/local-marks/`: an owner's comment or step note that matters
 only to its item. `POST` takes `{"comment": <id>}` or `{"step": <id>}`, from any member who may propose, and

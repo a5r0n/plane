@@ -447,7 +447,9 @@ class Edit:
     # entries
 
     def _active(self, key):
-        entry = self.doc and isinstance(key, str) and Entry.objects.filter(doc=self.doc, key=key).first()
+        # locked, so it can't be confirmed between this read and the write
+        entries = Entry.objects.select_for_update(of=("self",)).filter(doc=self.doc, key=key)
+        entry = self.doc and isinstance(key, str) and entries.first()
         if not entry:
             raise RevisionError(f"no entry {self.address.doc}#{key}")
         if entry.status != Entry.Status.ACTIVE:

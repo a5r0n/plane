@@ -114,14 +114,14 @@ def propose(request, reader, writer, workspace, body):
             _is_about(named, edit)
         judge = levels.Judge(edit, free, item, plan is not None, rule)
         rules = judge.rules(done)
-        level = levels.level(rules, policy)
+        level = levels.level(rules, policy, judge.reworded)
         if decider is None:
             if cause:
                 _came_from(cause, edit)
             elif judge.unproven:
                 raise RevisionError("a new fact needs its evidence: say where it's from, in from_source or a cause")
-            # quoting the owner isn't enough to change what agents are held to
-            if cause and address.form != "levels" and causes.is_owners_word(cause):
+            # quoting the owner isn't enough to change what agents are held to, or what the owner confirmed
+            if cause and address.form != "levels" and not judge.reworded and causes.is_owners_word(cause):
                 decider = cause.writer()
         reached = edit.reached_before | edit.reach()
         revision = Revision(
@@ -239,7 +239,7 @@ def _apply(revision, writer, decider, as_owner, actor_id, request=None):
     if not as_owner:
         judge = levels.Judge(edit, free, revision.item, _still_planned(revision), revision.challenged)
         rules = judge.rules(done)
-        level = levels.level(rules, policy)
+        level = levels.level(rules, policy, judge.reworded)
         if level not in (0, 1):
             transaction.savepoint_rollback(trial)
             revision.rules, revision.level = rules, level
