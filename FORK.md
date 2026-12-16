@@ -618,8 +618,9 @@ replaces its kind's.
 **Entries** (`Entry`). A statement is at most 400 characters; only a `text` block may be longer. A
 rule, decision or must hold needs a reason. These are database constraints, so no write path skips
 them. The rules that need another row (a section fits its doc, an override names a charter rule that
-isn't a floor) run in the model's `save()`, so write entries through it, never with `update()`. An entry's key (`M3`: a prefix per kind and a number) comes from a counter kept per doc, so a
-key is never used twice, even after its entry is deleted. A `floor` rule in the charter can't be
+isn't a floor) run in the model's `save()`, so write entries through it, never with `update()`. An
+entry's key (`M3`: a prefix per kind and a number) comes from a counter kept per doc, so a key is
+never used twice, even after its entry is deleted. A `floor` rule in the charter can't be
 overridden; `overrides` names the charter rule an entry overrides.
 
 **What they hang on.** `Repo` (per workspace, serving any number of its projects, and the same thing
