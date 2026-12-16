@@ -165,7 +165,7 @@ def test_accept_applies_it(team):
     entry = Entry.objects.get()
     assert (data["status"], data["waits_on"], data["decided_by"]) == ("applied", None, str(team.owner.user.id))
     assert data["operations"][0]["touches"] == ["R1"]
-    assert (entry.address, entry.body, entry.confirmed) == ("charter#R1", "Say why.", False)
+    assert (entry.address, entry.body, entry.confirmed) == ("charter#R1", "Say why.", True)
     assert entry.created_by_id == team.agent.user.id
 
 

@@ -271,7 +271,11 @@ class Edit:
         if isinstance(row, Doc):
             skip.add("status")  # its clean() fills and checks it
         row.clean_fields(exclude=skip)
-        row.save(**({"created_by_id": self.author_id} if adding else {}))
+        options = {"created_by_id": self.author_id} if adding else {}
+        if isinstance(row, Entry) and not adding:  # what confirms or cites it may write at the same time
+            names = {field.name for field in row._meta.concrete_fields if not field.primary_key}
+            options["update_fields"] = names - {"confirmed", "last_confirmed_at", "last_cited_at"}
+        row.save(**options)
 
     def _levels(self, data):
         """Replace the whole policy."""
@@ -443,7 +447,9 @@ class Edit:
     # entries
 
     def _active(self, key):
-        entry = self.doc and isinstance(key, str) and Entry.objects.filter(doc=self.doc, key=key).first()
+        # locked, so it can't be confirmed between this read and the write
+        entries = Entry.objects.select_for_update(of=("self",)).filter(doc=self.doc, key=key)
+        entry = self.doc and isinstance(key, str) and entries.first()
         if not entry:
             raise RevisionError(f"no entry {self.address.doc}#{key}")
         if entry.status != Entry.Status.ACTIVE:
@@ -505,6 +511,11 @@ class Edit:
         entry = self._active(data["key"])
         if "body" in data and entry.kind != Entry.Kind.TEXT:
             raise RevisionError(f"edit: {entry.address} is cited by its words, so supersede it to change them")
+        words = [
+            field for field in ("body", "target") if data.get(field, getattr(entry, field)) != getattr(entry, field)
+        ]
+        if entry.confirmed and words:
+            raise RevisionError(f"edit: {entry.address} is confirmed, so supersede it to change its {words[0]}")
         before, old = entry_state(entry), copy.copy(entry)
         self._fill(entry, data)
         self._save(entry)

@@ -113,3 +113,52 @@ describe("a knowledge revision", () => {
     expect(await agent.call("GET", "knowledge/levels/")).toMatchObject({ policy });
   });
 });
+
+describe("confirming knowledge", () => {
+  const agent = new ApiClient(stack.agentKey, stack.workspaceSlug);
+  const entries = ["One.", "Two.", "Three."];
+
+  it("takes the owner's Approve on a step listing the entries, not an agent's", async () => {
+    const proposed = await agent.call<{ status: string; operations: { touches: string[] }[] }>(
+      "POST",
+      "knowledge/revisions/",
+      {
+        address: "project:E2E/profile",
+        reason: "Read in the handbook.",
+        operations: entries.map((body) => ({ op: "add", kind: "fact", section: "Labels and states", body })),
+      }
+    );
+    expect(proposed.status).toBe("applied");
+    const addresses = proposed.operations.map((operation) => `project:E2E/profile#${operation.touches[0]}`);
+    expect(addresses).toHaveLength(3);
+    const confirmed = () =>
+      Promise.all(
+        addresses.map(async (address) => {
+          const query = new URLSearchParams({ address });
+          return (await agent.call<{ confirmed: boolean }>("GET", `knowledge/entries/?${query}`)).confirmed;
+        })
+      );
+    expect(await confirmed()).toEqual([false, false, false]);
+
+    const items = `projects/${stack.projectId}/work-items/`;
+    const item = await agent.call<{ id: string }>("POST", items, { name: "Re-confirm" });
+    const steps = `${items}${item.id}/steps/`;
+    const detail = `Still true?\n${addresses.map((address) => `- ${address}`).join("\n")}\nactions: Approve=done`;
+    const approve = async (caller: ApiClient, note: string) => {
+      const step = await agent.call<{ id: string }>("POST", steps, { title: "Confirm", detail });
+      const press = { action: "Approve", note };
+      expect(await caller.call("PATCH", `${steps}${step.id}/`, press)).toMatchObject({ status: "done" });
+      return step.id;
+    };
+    const cited = await approve(agent, `I read ${addresses[0]}.`);
+    expect(await confirmed()).toEqual([false, false, false]);
+    const address = { address: addresses[0] };
+    await expect(agent.call("POST", "knowledge/confirm/", address)).rejects.toThrow(/403 /);
+    await expect(agent.call("POST", "knowledge/unconfirm/", address)).rejects.toThrow(/403 /);
+    await approve(api, "Yes.");
+    expect(await confirmed()).toEqual([true, true, true]);
+
+    const query = new URLSearchParams(address);
+    expect(await agent.call("GET", `knowledge/cited-by/?${query}`)).toMatchObject({ results: [{ step: cited }] });
+  });
+});

@@ -4,9 +4,11 @@
 
 """The address parser: every form, both ways, and what it refuses."""
 
+import time
+
 import pytest
 
-from plane.ext.knowledge.addresses import Address, AddressError, covering, parse
+from plane.ext.knowledge.addresses import Address, AddressError, covering, find, listed, parse
 
 pytestmark = pytest.mark.unit
 
@@ -93,3 +95,49 @@ def test_refuses(text):
 def test_covering_names_the_path_and_each_folder_above_it():
     assert covering("a/b/c.py") == ["a", "a/b", "a/b/c.py"]
     assert covering("a/b/") == ["a", "a/b"]
+
+
+TEXTS = {
+    "see charter#R1.": ["charter#R1"],
+    "(EP-12/spec#M3), `EP-12/design#D1`": ["EP-12/spec#M3", "EP-12/design#D1"],
+    "feature:EP/steps#R1 repo:a.b/profile#F2 group:g/profile#F3": [
+        "feature:EP/steps#R1",
+        "repo:a.b/profile#F2",
+        "group:g/profile#F3",
+    ],
+    "project:EP/profile#R1, project:EP/product#D12; ref:terms#S1!": [
+        "project:EP/profile#R1",
+        "project:EP/product#D12",
+        "ref:terms#S1",
+    ],
+    "charter#R1 twice: charter#R1": ["charter#R1"],
+    "charter, EP-12/spec, EP-12, #R1, charter#r1, charter#R0, charter#R1st, mycharter#R1": [],
+    "https://x.example/charter#R1 repo:a:docs/charter#R1 a-charter#R1": [],
+}
+
+
+@pytest.mark.parametrize("text", TEXTS)
+def test_find_reads_entry_addresses_in_running_text(text):
+    assert [str(address) for address in find(text)] == TEXTS[text]
+
+
+def test_listed_takes_only_what_a_line_starts_with():
+    text = """Confirm charter#R9 and the rest:
+- charter#R1
+  * `charter#R2`: says why
+3) EP-12/spec#M3, [charter#R4](x), **charter#R5**.
+- [ ] charter#R6
+charter#R7 — says how
+on done: charter#R9
+charter#R9 is wrong, drop it
+- charter#R9, charter#R8 but not charter#R7
+- charter#R9, which is wrong
+- charter#R9:not a description"""
+    assert [address.key for address in listed(text)] == ["R1", "R2", "M3", "R4", "R5", "R6", "R7"]
+
+
+@pytest.mark.parametrize("run", ["*", "]", " ", "\t", ",", "-", "(", "](x)", "charter#R1, "])
+def test_a_long_run_in_a_line_is_read_quickly(run):
+    started = time.monotonic()
+    listed(f"charter#R1{run * 20000}x")
+    assert time.monotonic() - started < 2

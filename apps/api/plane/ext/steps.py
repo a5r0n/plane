@@ -22,6 +22,7 @@ from plane.db.models import Issue, IssueActivity, Workspace, WorkspaceMember
 from plane.ext import blocks
 from plane.ext.effects import core as effects
 from plane.ext.epics.routes import CYCLE, MODULE, P, W
+from plane.ext.knowledge import citations
 from plane.ext.models import ActivityProvenance, WorkItemStep
 from plane.ext.provenance import AGENT_HEADER, current_origin, from_request, record_provenance
 from plane.ext.properties import CustomFieldsMixin
@@ -287,6 +288,7 @@ def write_step(issue, step, data, actor_id, agent):
     _after(issue, sender, "updated", old, new, step_id, slug, base_host(request=None, is_app=True), now)
     run_effects(issue, old, new, actor_id, agent, current_origin())
     blocks.on_activity([activity])
+    citations.on_activity([activity])  # not confirming: whoever ended a wait approved nothing
 
 
 def _error(message, code=status.HTTP_400_BAD_REQUEST):

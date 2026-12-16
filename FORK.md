@@ -628,7 +628,7 @@ overridden; `overrides` names the charter rule an entry overrides.
 as the `repo:<name>` label there), `Group` (repos or projects sharing one profile; a repo or project
 is in one at most), `Feature` (a tree per project, with the repos or folders that implement it) and
 `FeatureChange` (the features a work item changes). Deleted names stay reserved. Nothing creates a
-group over the API yet. `Citation` has a table, and no API yet.
+group over the API yet.
 
 **Addresses** (`addresses.py`, the one parser):
 
@@ -655,10 +655,11 @@ web app's session):
 - `entries/?search=<text>`: active entries whose body or reason holds the text, ignoring case.
 - `entries/?watches=repo:<name>:<path>`: active entries watching the path or a folder above it.
   Repeat `watches` to ask about several paths.
+- `cited-by/?address=<entry or doc>`: the comments and step notes that name it (Citations, below).
 - `levels/`: the workspace's levels policy, for any of its members. 404 when there is none, 503 when
   it can't be trusted.
 
-The two lists are paginated, 100 at most. A bad address or question answers 400 saying what's wrong.
+The lists are paginated, 100 at most. A bad address or question answers 400 saying what's wrong.
 
 **Who reads what** (`access.py`). Every caller must be a member of the workspace, and then:
 
@@ -692,7 +693,7 @@ or a project keeps its docs readable to the same people, so old citations still 
 | Operation   | Takes                                                                                          |
 | ----------- | ---------------------------------------------------------------------------------------------- |
 | `add`       | `kind`, `section`, `body`, and the entry fields below                                          |
-| `edit`      | `key`, and any of the entry fields; only a `text` entry's `body`                               |
+| `edit`      | `key`, and any of the entry fields; only a `text` entry's `body`, and no confirmed one's       |
 | `supersede` | `keys` (one or more), `body`; what isn't given is kept from the first one                      |
 | `retire`    | `key`                                                                                          |
 | `doc`       | `summary`, `status`, `budget`; `anchor` on a new reference, such as `{"project": "KEY"}`       |
@@ -742,7 +743,7 @@ apply; the policy says their levels. Those below are the ones while there is no 
 | `override`       | 2     | an entry with `overrides`, in any doc                                                                                                |
 | `rule`           | 2     | any other binding change                                                                                                             |
 | `unconfirmed`    | 2     | changing an unconfirmed binding entry                                                                                                |
-| `confirmed`      | 2     | with no `item`: changing another entry an owner confirmed                                                                            |
+| `confirmed`      | 2     | with no `item`: changing another entry an owner confirmed; with one too, or in a draft: editing what it says                         |
 | `feature_status` | 2     | a feature's status                                                                                                                   |
 | `retire`         | 2     | retiring or merging entries, retiring a doc, replacing a binding entry with one that isn't                                           |
 | `record`         | 2     | a Repo record, a doc's status or budget, a feature with no `item`, removing from `changes`, and whatever no other rule names         |
@@ -791,7 +792,8 @@ in `roles`, nobody counts as the owner: every revision stays proposed, level 0 i
 answers 503.
 
 **The owner's word** (`causes.py`) applies at once: an owner account's own proposal, or one whose
-`cause` is a comment or step note (`{"step": <step id>, "quote"}`) an owner wrote.
+`cause` is a comment or step note (`{"step": <step id>, "quote"}`) an owner wrote. A quote isn't enough to
+edit what a confirmed entry says.
 
 - A comment is the owner's when its `actor` is an owner and nobody else edited it last. `created_by`
   doesn't count, since v1 takes it from the request. A step note is its owner's when the activity
@@ -803,6 +805,36 @@ answers 503.
   a feature, product or project profile from its project; a repo or group from the projects it served
   before the change; the charter from anywhere. The server can't tell whether the words mean what the
   revision says: the quote is kept on it for the history.
+
+**Citations** (`citations.py`). A comment or step note that names an entry's address, such as
+`charter#R1`, cites it. `record_provenance` hands over every activity row, so this needs no upstream edit.
+The citations follow the text: an edit adds and removes them, a deleted comment has none. Only entries
+its writer can read are cited. A new citation sets the entry's `last_cited_at`. A doc's address without a
+key cites nothing. The row of a comment created over v1 has no comment id, so it is found by its item and
+text.
+
+**Confirming** (`confirming.py`). An entry is `confirmed` only by an act of an owner account:
+
+- their own revision, or their accept, confirms every active entry it touches;
+- a revision applied on their quoted comment or step note confirms the entries it adds or supersedes with.
+  It doesn't confirm one it only edits, and the server can't tell whether the new words match the quote;
+- finishing a step as done confirms the entries its detail lists: those a line starts with, after an
+  optional bullet, and any more after a comma. The line then ends, or a description follows a colon or a
+  spaced dash. A sentence lists none, also one that starts with an address;
+- `POST knowledge/confirm/` with `{"address": <entry>}`.
+
+A comment that only names an address cites it and confirms nothing, the owner's too: it may say the entry
+is wrong. A reviewer's accept, level 0 and a merge confirm nothing. `POST knowledge/unconfirm/` takes a
+confirmation back, from the `tower` account only, so no owner either. A confirmed text's `body` and a
+confirmed source's `target` change by `supersede`, never `edit`, or new words would keep the old
+confirmation. Any other edit of a confirmed entry, its watches aside, is level 2 whatever the policy says,
+also in a draft spec and on the owner's quoted words: it waits for an owner account, whose accept confirms
+it again. A failure while citing or confirming is logged and never breaks the comment or step write.
+
+**Local marks** (`LocalMark`), at `knowledge/local-marks/`: an owner's comment or step note that matters
+only to its item. `POST` takes `{"comment": <id>}` or `{"step": <id>}`, from any member who may propose, and
+`"local": false` takes the mark back. A mark keeps the text it was put on and stops counting
+(`LocalMark.stands`) once that changes. `GET ?item=KEY-12` lists those that stand.
 
 **Feed rows.** An applied revision writes activity rows with field `knowledge`: on the item for a
 spec, else one with no item in each project the doc reaches, archived ones aside. `new_value` holds
@@ -869,7 +901,8 @@ API token, project), then checks cross-service flows:
 - `tests/knowledge.test.ts`: the knowledge reads with nothing stored: an empty search, a doc that
   isn't there, a bad address. Then an agent's revision waits, the owner accepts it, and the entry
   and its feed row are there. Setup names the owner in `tests/e2e/.config/step-effects.json`, which
-  the compose file mounts into the API.
+  the compose file mounts into the API. Then an agent's Approve on a step listing three entries confirms
+  none of them, and the owner's confirms all three.
 - `tests/activity-feed.test.ts`: the workspace feed: a new reader, ack then an empty wait, a step
   waking a held request, and a plain request served while more feed requests are held than there
   are workers.

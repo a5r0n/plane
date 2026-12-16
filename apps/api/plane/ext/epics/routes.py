@@ -158,8 +158,8 @@ UNEXERCISED = {
         "needs a name or export format, and lists no work items"
     ),
     r"^public/workspaces/<str:slug>/project-boards/$": "upstream answers a bare GET with 500",
-    r"^(v1/)?workspaces/<str:slug>/knowledge/(docs|entries|levels|revisions)/(<uuid:\w+>/)?$": (
-        "needs an address or a search, or holds revisions or the levels policy; lists no work items"
+    r"^(v1/)?workspaces/<str:slug>/knowledge/(docs|entries|levels|revisions|cited-by|local-marks)/(<uuid:\w+>/)?$": (
+        "needs an address, a search or an item, or holds revisions or the levels policy; lists no work items"
     ),
     r"^v1/workspaces/<str:slug>/(<drf_format_suffix:format>)?$": "no v1 GET at the workspace root",
     r"/epics/list/$": "takes the work item ids to list",
