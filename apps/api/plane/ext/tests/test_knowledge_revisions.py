@@ -283,7 +283,7 @@ def test_a_revision_links_the_features_an_item_changes(team, project, normal):
     data = ok(team.agent.propose(address, op), "applied")
     assert FeatureChange.objects.get().feature.slug == "steps"
     assert data["operations"][0]["before"] == {"changes": ["feature:EP/paths"]}
-    assert not Doc.objects.exists()
+    assert Doc.objects.get().kind == "spec" and not Entry.objects.exists()
     assert team.agent.list(address=address) == [data["id"]]
 
 

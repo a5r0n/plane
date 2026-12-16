@@ -128,7 +128,19 @@ def _identifiers(projects):
 
 
 def doc_data(reader, doc):
-    entries = reader.entries().filter(doc=doc, status=Entry.Status.ACTIVE)
+    return docs_data(reader, [doc])[0]
+
+
+def docs_data(reader, docs):
+    """Docs as the API shows them, with their active entries."""
+    docs, entries = list(docs), {}
+    active = list(reader.entries().filter(doc__in=docs, status=Entry.Status.ACTIVE))
+    for entry, data in zip(active, entry_data(reader, active), strict=True):
+        entries.setdefault(entry.doc_id, []).append(data)
+    return [_doc_row(reader, doc, entries.get(doc.pk, [])) for doc in docs]
+
+
+def _doc_row(reader, doc, entries):
     return {
         "id": doc.pk,
         "address": str(doc.address),
@@ -137,9 +149,10 @@ def doc_data(reader, doc):
         "summary": doc.summary,
         "status": doc.status,
         "baseline": doc.baseline_id,
+        "baselined_at": doc.baselined_at,
         "budget": doc.soft_budget,
         "sections": Doc.SECTIONS[doc.kind],
-        "entries": entry_data(reader, entries),
+        "entries": entries,
         "created_at": doc.created_at,
         "updated_at": doc.updated_at,
     }
@@ -196,7 +209,9 @@ class EntryEndpoint(KnowledgeBase):
             return _error(str(exc))
         return self.paginate(
             request=request,
-            queryset=found.filter(status=Entry.Status.ACTIVE).order_by("-created_at", "id"),
+            queryset=found.filter(status=Entry.Status.ACTIVE)
+            .exclude(doc__kind=Doc.Kind.SPEC, doc__status="closed")  # it ended with its item
+            .order_by("-created_at", "id"),
             on_results=lambda entries: entry_data(reader, entries),
             default_per_page=100,
             max_per_page=100,

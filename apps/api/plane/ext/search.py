@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-"""Work item search on the v1 API that also matches descriptions and comments."""
+"""Work item search on the v1 API that also matches descriptions, specs and comments."""
 
 import re
 
@@ -12,10 +12,12 @@ from rest_framework.response import Response
 
 from plane.api.views.issue import IssueSearchEndpoint
 from plane.db.models import Issue, IssueComment
+from plane.ext.knowledge.access import Reader
+from plane.ext.knowledge.models import Doc, Entry
 
 # match tiers, best first; a result reports the best tier it hit
-TITLE, DESCRIPTION, COMMENT = 0, 1, 2
-MATCHED = {TITLE: "title", DESCRIPTION: "description", COMMENT: "comment"}
+TITLE, DESCRIPTION, SPEC, COMMENT = 0, 1, 2, 3
+MATCHED = {TITLE: "title", DESCRIPTION: "description", SPEC: "spec", COMMENT: "comment"}
 
 
 class WorkItemSearchEndpoint(IssueSearchEndpoint):
@@ -33,11 +35,14 @@ class WorkItemSearchEndpoint(IssueSearchEndpoint):
         for sequence_id in re.findall(r"\b\d+\b", query):
             title_q |= Q(sequence_id=sequence_id)
         description_q = Q(description_stripped__icontains=query)
+        said = Reader(request.user, slug).entries().filter(doc__kind=Doc.Kind.SPEC, status=Entry.Status.ACTIVE)
+        said = said.filter(Q(body__icontains=query) | Q(reason__icontains=query))
+        spec_q = Q(pk__in=said.values("doc__issue"))
         # default manager skips soft-deleted comments
         comment_q = Q(Exists(IssueComment.objects.filter(issue_id=OuterRef("pk"), comment_stripped__icontains=query)))
 
         issues = Issue.issue_objects.filter(
-            title_q | description_q | comment_q,
+            title_q | description_q | spec_q | comment_q,
             project__project_projectmember__member=self.request.user,
             project__project_projectmember__is_active=True,
             project__archived_at__isnull=True,
@@ -52,6 +57,7 @@ class WorkItemSearchEndpoint(IssueSearchEndpoint):
                 match_rank=Case(
                     When(title_q, then=Value(TITLE)),
                     When(description_q, then=Value(DESCRIPTION)),
+                    When(spec_q, then=Value(SPEC)),
                     default=Value(COMMENT),
                     output_field=IntegerField(),
                 )
