@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        set: [workers]
+        set: [tips]
         n: [0, 1, 2]
     steps:
       - uses: actions/checkout@v6
@@ -39,7 +39,7 @@ jobs:
             api-tests.platform=linux/amd64
             api-tests.tags=img-api
             api-tests.cache-from=type=gha,scope=backend
-      - run: docker build -q -t img-dev -f apps/api/Dockerfile.dev apps/api && docker compose -f docker-compose-test.yml pull -q --ignore-buildable
+      - run: docker build -q -t img-slim -f fork/Dockerfile.timing apps/api && docker compose -f docker-compose-test.yml pull -q --ignore-buildable
       - name: Run
         run: |
           cat > /tmp/one.sh <<'S'
@@ -55,6 +55,10 @@ jobs:
             hasher) img=img-dev; cmd='"pytest", "--junitxml=/code/result.xml"' ;;
             parallel) img=img-dev ;;
             mbefore) img=img-dev ;;
+            t4*) cmd='"pytest", "-n", "4", "--junitxml=/code/result.xml"' ;;
+            tslim) img=img-slim; cmd='"pytest", "-n", "4", "--junitxml=/code/result.xml"' ;;
+            tsteal) cmd='"pytest", "-n", "4", "--dist", "worksteal", "--junitxml=/code/result.xml"' ;;
+            tmalloc) cmd='"sh", "-c", "apk add -q mimalloc2 && LD_PRELOAD=/usr/lib/libmimalloc.so.2 exec pytest -n 4 --junitxml=/code/result.xml"' ;;
             w*) cmd='"pytest", "-n", "'${v#w}'", "--junitxml=/code/result.xml"' ;;
           esac
           {
@@ -95,6 +99,7 @@ jobs:
           exit $rc
           S
           case $SET in
+            tips) vs=(t4 tslim tsteal tmalloc) ;;
             workers) vs=(w2 w3 w4 w6) ;;
             ladder) vs=(before hasher parallel image) ;;
             extras) vs=(image jit nosync rabbit health) ;;

@@ -1,0 +1,7 @@
+FROM python:3.12.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+RUN apt-get update && apt-get install -y --no-install-recommends gcc g++ make git pkg-config libpq-dev libxml2-dev libxslt1-dev libxmlsec1-dev libxmlsec1-openssl libffi-dev
+WORKDIR /code
+COPY requirements.txt ./
+COPY requirements ./requirements
+RUN pip install -r requirements.txt --compile --no-cache-dir
