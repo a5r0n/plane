@@ -458,8 +458,9 @@ opens a 10-minute window, held in Redis, and one push goes out when it closes, s
 to 10 minutes late. It covers what still waits by then, or isn't sent. It goes to each active owner account
 (see Identities) that can read the revisions, has Needs you on and didn't propose them. The title is
 `Knowledge inbox` and the body `Needs you: Ana proposes 3 changes: charter, repo:api/profile`, with no
-text of theirs. Its tag is the batch, and tapping it opens `/<slug>/knowledge/inbox/`. With Redis or
-the queue down the push is lost, never the proposal.
+text of theirs. Its tag is the batch, and tapping it opens `/<slug>/knowledge/inbox/`. Redis or the
+queue being down never fails a proposal: with the queue down, the revision waits for the session's next
+window; with Redis down, its push is lost.
 
 Configuration: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (raw P-256 keys, base64url) and
 `VAPID_SUBJECT` (`mailto:` or `https:` contact) in the API and worker env. With any of them unset,
