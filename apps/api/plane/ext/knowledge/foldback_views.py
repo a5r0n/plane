@@ -6,6 +6,7 @@
 
 import re
 
+from django.db import transaction
 from rest_framework import status
 from rest_framework.response import Response
 
@@ -14,7 +15,7 @@ from plane.ext.knowledge import identities
 from plane.ext.knowledge.access import Reader
 from plane.ext.knowledge.confirm_views import _body, _name
 from plane.ext.knowledge.foldback import collect, foldback, shown
-from plane.ext.knowledge.models import FoldbackMark
+from plane.ext.knowledge.models import FoldbackMark, KeptComment
 from plane.ext.knowledge.operations import RevisionError
 from plane.ext.knowledge.revisions import find_item
 from plane.ext.knowledge.scope import address_of_feature
@@ -107,11 +108,16 @@ class FoldbackMarkEndpoint(KnowledgeBase):
         found = next((row for row in collect([item.pk])[item.pk].rows if row.key == key), None)
         if found is None or not shown(found, reader, ()):
             return _error(f"{_name(item)} has no such {key[0]} to fold back")
+        if not done and key[0] == "purged":
+            return _error("a purged comment's mark can't be taken back: its words went with it")
         if not done:
             FoldbackMark.objects.filter(issue=item, **found.place).delete()
             return Response(status=status.HTTP_204_NO_CONTENT)
         values = {"url": url, "marked_by": request.user}
-        mark, _ = FoldbackMark.objects.update_or_create(issue=item, **found.place, defaults=values)
+        with transaction.atomic():
+            mark, _ = FoldbackMark.objects.update_or_create(issue=item, **found.place, defaults=values)
+            if mark.kept_id:
+                KeptComment.objects.filter(pk=mark.kept_id).update(text="")
         return Response(self.row(mark))
 
 

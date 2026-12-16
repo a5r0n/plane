@@ -20,6 +20,7 @@ class Migration(migrations.Migration):
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('comment', models.UUIDField(unique=True)),
                 ('text', models.TextField()),
+                ('words', models.CharField(max_length=64)),
                 ('said_at', models.DateTimeField()),
                 ('cleared', models.BooleanField(default=False)),
                 ('created_at', models.DateTimeField(auto_now_add=True)),

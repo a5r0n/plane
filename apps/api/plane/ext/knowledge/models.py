@@ -622,12 +622,13 @@ class LocalMark(models.Model):
 
 
 class KeptComment(models.Model):
-    """An owner's comment that the nightly purge erased for good, with what it said."""
+    """An owner's comment that the nightly purge erased for good, with what it said until that is dealt with."""
 
     issue = models.ForeignKey("db.Issue", on_delete=models.CASCADE, related_name="+")
     comment = models.UUIDField(unique=True)  # the id it had
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
-    text = models.TextField()
+    text = models.TextField()  # blank once dealt with
+    words = models.CharField(max_length=64)  # a hash of the text, to know a step note that says the same
     said_at = models.DateTimeField()
     cleared = models.BooleanField(default=False)  # a revision had recorded it, or it was marked local
     created_at = models.DateTimeField(auto_now_add=True)

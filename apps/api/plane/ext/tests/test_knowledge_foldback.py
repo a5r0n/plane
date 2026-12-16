@@ -9,6 +9,8 @@ from datetime import timedelta
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.db.models import F
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from plane.bgtasks.deletion_task import hard_delete
@@ -237,13 +239,6 @@ def test_what_others_do_to_it_does_not_take_it_off(team, item, say):
     assert read(team.agent, item)["empty"] is True
 
 
-def test_the_owner_deleting_it_does_not_take_it_off(team, item, say):
-    said = say(team.owner, item, WORDS)
-    assert team.owner.client.delete(comment_url(team.owner, said)).status_code == 204
-    (row,) = read(team.agent, item)["answers"]
-    assert (row["text"], row["changed"]) == (WORDS, "deleted")
-
-
 def test_a_deleted_comment_stays_recorded(team, item, say):
     said = say(team.owner, item, WORDS)
     ok(team.agent.propose("charter", FACT, cause=caused(said)), "applied")
@@ -306,7 +301,9 @@ def test_an_unreadable_config_is_never_empty(team, item, say):
 
 def purge(comment):
     """The nightly task, long after the delete."""
-    IssueComment.all_objects.filter(pk=comment.pk).update(deleted_at=timezone.now() - timedelta(days=90))
+    long = timedelta(days=90)
+    deleted = Coalesce("deleted_at", timezone.now()) - long
+    IssueComment.all_objects.filter(pk=comment.pk).update(deleted_at=deleted, updated_at=F("updated_at") - long)
     hard_delete()
     assert not IssueComment.all_objects.filter(pk=comment.pk).exists()
 
@@ -325,8 +322,6 @@ def test_a_purged_comment_is_still_listed(team, item, say):
     refused(mark(team.agent, item, row, url="https://docs.test/"), "recorded by a revision")
     assert mark(team.agent, item, row).status_code == 200
     assert read(team.agent, item)["empty"] is True
-    assert mark(team.agent, item, row, done=False).status_code == 204
-    assert texts(team.agent, item) == [WORDS]
 
 
 @pytest.mark.parametrize("how, listed", [("applied", False), ("local", False), ("proposed", True), ("rejected", True)])
@@ -338,6 +333,80 @@ def test_the_purge_remembers_what_was_dealt_with(team, item, say, how, listed):
         Revision.objects.create(workspace=item.workspace, reason="r", status=how, cause_comment=said, quote=WORDS)
     purge(said)
     assert bool(texts(team.agent, item)) is listed
+    assert bool(KeptComment.objects.get().text) is listed
+
+
+def test_the_owner_deleting_it_takes_it_off_and_keeps_nothing(team, item, say):
+    """Even after somebody else edited it: it's theirs to take back."""
+    ProjectMember.objects.filter(member=team.agent.user).update(role=20)
+    said = say(team.owner, item, WORDS)
+    edit(team.agent, said, f"<p>{WORDS} Or not.</p>")
+    assert team.owner.client.delete(comment_url(team.owner, said)).status_code == 204
+    assert read(team.agent, item)["empty"] is True
+    purge(said)
+    assert read(team.agent, item)["empty"] is True and not KeptComment.objects.exists()
+
+
+def test_somebody_else_deleting_it_does_not_take_it_off(team, item, say):
+    """Even after the owner edited it."""
+    ProjectMember.objects.filter(member=team.agent.user).update(role=20)
+    said = say(team.owner, item, "Draft.")
+    edit(team.owner, said, f"<p>{WORDS}</p>")
+    assert team.agent.client.delete(comment_url(team.agent, said)).status_code == 204
+    assert texts(team.agent, item) == [WORDS]
+    purge(said)
+    assert texts(team.agent, item) == [WORDS]
+
+
+@pytest.mark.parametrize("how", ["no user", "in bulk"])
+def test_a_delete_that_does_not_say_who_does_not_take_it_off(team, item, say, how):
+    """The owner's own edit came last, which is not a delete of theirs."""
+    said = say(team.owner, item, "Draft.")
+    edit(team.owner, said, f"<p>{WORDS}</p>")
+    if how == "no user":
+        IssueComment.objects.get(pk=said.pk).delete()
+    else:
+        IssueComment.objects.filter(pk=said.pk).delete()
+    assert texts(team.agent, item) == [WORDS]
+    purge(said)
+    assert texts(team.agent, item) == [WORDS]
+
+
+def test_deleting_the_comment_a_note_posted_leaves_the_note(team, item, path):
+    """The step still says it."""
+    step = path.step(team.owner, detail="on done: comment")
+    path.change(team.owner, step, status="done", note=WORDS)
+    posted = IssueComment.objects.get(issue=item)
+    assert team.owner.client.delete(comment_url(team.owner, posted)).status_code == 204
+    for _ in range(2):
+        (row,) = read(team.agent, item)["answers"]
+        assert (row["text"], row["comment"], row["step"]) == (WORDS, None, str(step.pk))
+        if IssueComment.all_objects.filter(pk=posted.pk).exists():
+            purge(posted)
+
+
+def test_marking_a_purged_comment_drops_its_words(team, item, say):
+    purge(say(team.owner, item, WORDS))
+    (row,) = read(team.agent, item)["answers"]
+    for _ in range(2):  # again is no mistake
+        assert mark(team.agent, item, row).status_code == 200
+        assert KeptComment.objects.get().text == "" and read(team.agent, item)["empty"] is True
+    refused(mark(team.agent, item, row, done=False), "can't be taken back")
+    assert read(team.agent, item)["empty"] is True
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_a_note_stays_dealt_with_when_its_comment_is_purged(team, item, path, before):
+    step = path.step(team.owner, detail="on done: comment")
+    path.change(team.owner, step, status="done", note=f"{WORDS}\n\nAnd <b>how</b>.")
+    posted = IssueComment.objects.get(issue=item)
+    if not before:
+        purge(posted)
+    (row,) = read(team.agent, item)["answers"]
+    assert mark(team.agent, item, row).status_code == 200
+    if before:
+        purge(posted)
+    assert KeptComment.objects.get().text == "" and read(team.agent, item)["empty"] is True
 
 
 def test_a_purge_with_no_config_keeps_the_words(team, item, say):

@@ -801,11 +801,16 @@ dispatches on it must be in every project its items build on.
 - **Since.** The item's first move into a `started` state, from its activity rows. A later baseline never moves
   it. An item that had started before its first known move counts from its creation. One that never started has
   no `since` and no answers.
-- **Nothing else clears the owner's words.** Other words put a row back, and so does rejecting the revision. A
-  comment that someone else edits, or anyone deletes, stays, and so does a note that was replaced or whose step
-  was deleted; `changed` says which (`edited`, `deleted`, `purged`, `replaced`). When the nightly purge erases
-  an owner's deleted comment, `keep` first copies it to `KeptComment`. Deleting a step takes its citations and
-  local mark along, so its note comes back.
+- **Nothing else clears the owner's words**, except that their own delete of a comment takes it off, and nothing
+  of it is kept. Other words put a row back, and so does rejecting the revision. A comment that someone else
+  edits or deletes stays, as does one deleted with no sign of who did it (`_taken_back`), a replaced note, and a
+  note whose step was deleted; `changed` says which (`edited`, `deleted`, `purged`, `replaced`). A note stays when
+  its owner deletes only the comment it posted. Deleting a step takes its citations and local mark along, so its
+  note comes back.
+- **The purge.** When the nightly purge erases an owner's deleted comment that is still listed, `keep` first copies
+  it to `KeptComment`. Once it's dealt with, only a hash of its words is left, to know a step note that says the
+  same. If the copy fails, that run of the purge stops there. Plane's own activity rows hold a comment's text
+  whatever this does.
 - An edit can't pass the owner's comment off as anyone else's: its `description` row keeps who sent it, and one
   marked as a wait's counts as that only when the history holds the wait's note.
 - A note that its step also posted as a comment is listed once, as the comment; citing or marking either counts.
@@ -827,7 +832,8 @@ dispatches on it must be in every project its items build on.
 | the identity config, a Repo record's `github`                               | none, or one with no item         |
 
 **Foldback marks** (`FoldbackMark`), at `knowledge/foldback-marks/`. `POST`, from any member who may propose,
-takes `item` (`"KEY-12"`), one of those below, and maybe `url`. `"done": false` takes the mark back. `GET
+takes `item` (`"KEY-12"`), one of those below, and maybe `url`. `"done": false` takes the mark back, except on
+`purged`, as its words are dropped with the mark. `GET
 ?item=KEY-12` lists an item's marks.
 
 | Names the row                              | `url`                          |

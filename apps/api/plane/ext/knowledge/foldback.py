@@ -8,6 +8,7 @@ design of an idea it's the last to build.
 The list is worked out for nobody in particular, so whether it's empty never depends on who asks. A reader is
 shown only the rows they may read."""
 
+import hashlib
 import html
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -156,6 +157,10 @@ class Said:
     comment: object = None
     step: object = None
     note: object = None
+    words: str = ""  # a hash of the text, when that is gone
+
+    def __post_init__(self):
+        self.words = self.words or hashed(self.text)
 
     def data(self):
         if self.comment and self.changed != "purged":
@@ -175,6 +180,10 @@ class Said:
         }
 
 
+def hashed(text):
+    return hashlib.sha256(_bare(text).encode()).hexdigest()
+
+
 def said_at(comment):
     """When its words last changed. Its description keeps that: v1 takes a comment's `created_at` from the request,
     and a delete moves its `updated_at`."""
@@ -191,10 +200,10 @@ def _answers(found):
     comments = [*_comments(found, owners), *_purged(found, owners)]
     by_words = defaultdict(list)
     for said in comments:
-        by_words[said.issue_id, said.actor_id, _bare(said.text)].append(said)
+        by_words[said.issue_id, said.actor_id, said.words].append(said)
     notes = []
     for note in _notes(found, owners):
-        same = by_words[note.issue_id, note.actor_id, _bare(note.text)]
+        same = by_words[note.issue_id, note.actor_id, note.words]
         twin = next((said for said in same if timedelta(0) <= said.at - note.at <= TWIN), None)
         if twin is None:
             notes.append(note)
@@ -224,6 +233,9 @@ def _comments(found, owners):
     marked = dict(LocalMark.objects.filter(comment__in=comments).values_list("comment_id", "text"))
     for comment in comments:
         at, writer = said_at(comment), posted_by(comment, owners)
+        cleared = any(when >= at for when in cited[comment.pk]) or marked.get(comment.pk) == comment.comment_html
+        if _taken_back(comment, writer) and not cleared:
+            continue
         changed = None
         if comment.deleted_at:
             changed = "deleted"
@@ -234,10 +246,18 @@ def _comments(found, owners):
             writer,
             at,
             Cause(None, comment=comment).text,
-            any(when >= at for when in cited[comment.pk]) or marked.get(comment.pk) == comment.comment_html,
+            cleared,
             changed,
             comment=comment.pk,
         )
+
+
+def _taken_back(comment, writer):
+    """Whether its writer deleted it. A delete records who did it as it saves, so one that came after the last save
+    doesn't say who."""
+    return (
+        comment.deleted_at is not None and comment.updated_by_id == writer and comment.updated_at >= comment.deleted_at
+    )
 
 
 def _by_waits(comments):
@@ -270,7 +290,9 @@ def _purged(found, owners):
         text = html.unescape(strip_tags(row.text))
         cleared = row.cleared or row.pk in marked
         key, place = ("purged", str(row.comment)), {"kept": row}
-        yield Said(row.issue_id, row.actor_id, row.said_at, text, cleared, "purged", key, place, row.comment)
+        yield Said(
+            row.issue_id, row.actor_id, row.said_at, text, cleared, "purged", key, place, row.comment, words=row.words
+        )
 
 
 def _notes(found, owners):
@@ -315,7 +337,8 @@ def _notes(found, owners):
 
 
 def keep(sender, instance, origin=None, **kwargs):
-    """Before a comment is erased for good, keep what an owner said in it. If this fails, so does the erasing."""
+    """Before a comment is erased for good, keep what an owner said in it, unless that was dealt with or they deleted
+    it themselves. If this fails, so does the erasing."""
     if getattr(origin, "model", type(origin)) not in (IssueComment, Description):
         return  # its item or project is erased with it
     writer = posted_by(instance, identities.owners()) if identities.readable() else instance.actor_id
@@ -326,12 +349,16 @@ def keep(sender, instance, origin=None, **kwargs):
         cause_comment=instance, status=Revision.Status.APPLIED, created_at__gte=at
     )  # not one that waits: its reject would have to put the words back
     local = LocalMark.objects.filter(comment=instance, text=instance.comment_html)
+    cleared = recorded.exists() or local.exists()
+    if _taken_back(instance, writer) and not cleared:
+        return
     values = {
         "issue_id": instance.issue_id,
         "actor_id": writer,
-        "text": instance.comment_html,
+        "text": "" if cleared else instance.comment_html,
+        "words": hashed(Cause(None, comment=instance).text),
         "said_at": at,
-        "cleared": recorded.exists() or local.exists(),
+        "cleared": cleared,
     }
     KeptComment.objects.get_or_create(comment=instance.pk, defaults=values)
 
