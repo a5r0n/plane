@@ -22,6 +22,7 @@ x-api-env: &api-env
   API_KEY_RATE_LIMIT: 100000/minute
   GUNICORN_WORKERS: "2"
   USE_MINIO: "0"
+  SQUADRON_STEP_EFFECTS: /e2e-config/step-effects.json
 
 services:
   db:
@@ -89,6 +90,9 @@ services:
         python manage.py configure_instance
         python manage.py clear_cache
         exec gunicorn -w "$$GUNICORN_WORKERS" -k uvicorn.workers.UvicornWorker plane.asgi:application --bind 0.0.0.0:8000
+    # the suite writes who the owner is there, once they've signed up
+    volumes:
+      - ./tests/e2e/.config:/e2e-config:ro
     ports:
       - "127.0.0.1:${E2E_API_PORT:-18000}:8000"
     healthcheck:

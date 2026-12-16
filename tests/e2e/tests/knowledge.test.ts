@@ -26,3 +26,50 @@ describe("knowledge reads on the v1 API", () => {
     await expect(read("docs", { address: "charter#R1" })).rejects.toThrow(/400 .*is an entry/);
   });
 });
+
+type Revision = { id: string; status: string; waits_on: string | null };
+
+describe("a knowledge revision", () => {
+  const agent = new ApiClient(stack.agentKey, stack.workspaceSlug);
+  const revisions = "knowledge/revisions/";
+  const body = "Every change says why.";
+
+  it("waits for the owner, then applies and shows in the feed", async () => {
+    const since = new Date(Date.now() - 60_000).toISOString();
+    const proposed = await agent.call<Revision>("POST", revisions, {
+      address: "charter",
+      reason: "Reviews keep asking for it.",
+      operations: [{ op: "add", kind: "rule", section: "Rules", body, reason: "Reviewers need it." }],
+    });
+    expect(proposed).toMatchObject({ status: "proposed", waits_on: "owner" });
+    const decide = `${revisions}${proposed.id}/decide/`;
+    await expect(agent.call("POST", decide, { decision: "accept" })).rejects.toThrow(/403 /);
+    await expect(read("docs", { address: "charter" })).rejects.toThrow(/404 /);
+
+    expect(await api.call<Revision>("POST", decide, { decision: "accept" })).toMatchObject({ status: "applied" });
+    expect(await agent.call("GET", "knowledge/entries/?address=charter%23R1")).toMatchObject({ body });
+    const query = new URLSearchParams({ since, field: "knowledge" });
+    const feed = await agent.call<{ results: { new_identifier: string; project: string }[] }>(
+      "GET",
+      `activities/?${query}`
+    );
+    expect(feed.results).toMatchObject([{ new_identifier: proposed.id, project: stack.projectId }]);
+  });
+
+  it("applies at once when it quotes the owner's comment", async () => {
+    const items = `projects/${stack.projectId}/work-items/`;
+    const item = await api.call<{ id: string }>("POST", items, { name: "Knowledge" });
+    const said = await api.call<{ id: string }>("POST", `${items}${item.id}/comments/`, {
+      comment_html: "<p>Never deploy on a Friday.</p>",
+    });
+    const propose = (quote: string) =>
+      agent.call<Revision>("POST", revisions, {
+        address: "project:E2E/profile",
+        reason: "The owner said so.",
+        operations: [{ op: "add", kind: "fact", section: "Board rules", body: "No Friday deploys." }],
+        cause: { comment: said.id, quote },
+      });
+    await expect(propose("Always deploy on Friday")).rejects.toThrow(/400 .*doesn't hold those words/);
+    expect(await propose("Never deploy on a Friday.")).toMatchObject({ status: "applied", waits_on: null });
+  });
+});

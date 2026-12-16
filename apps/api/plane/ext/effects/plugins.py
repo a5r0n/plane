@@ -12,6 +12,8 @@ from django.utils import timezone
 
 log = logging.getLogger("plane.ext.effects")
 
+WAIT_SOURCE = "squadron:wait"  # external_source of a comment holding a wait's note
+
 
 class EffectError(ValueError):
     pass
@@ -137,6 +139,8 @@ class Comment:
             comment_html="".join(f"<p>{escape(line)}</p>" for line in text.splitlines() if line.strip()),
             created_by_id=ctx.actor_id,
             updated_by_id=ctx.actor_id,
+            # the actor of a wait's comment is the step's last writer, who didn't write these words
+            external_source=WAIT_SOURCE if ctx.provenance["agent"].startswith("effect:wait:") else None,
         )
         comment.save(disable_auto_set_user=True)
         ctx.publish_comment(IssueCommentSerializer(comment).data, comment.id)

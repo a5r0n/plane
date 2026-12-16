@@ -461,7 +461,7 @@ class Entry(KnowledgeModel):
         if self.floor and self.doc.kind != Doc.Kind.CHARTER:
             raise ValidationError({"floor": "only a charter rule can be a floor"})
         ruled = self.overrides
-        if ruled is not None:
+        if ruled is not None and self.status == self.Status.ACTIVE:
             charter = ruled.doc.kind == Doc.Kind.CHARTER and ruled.doc.workspace_id == self.doc.workspace_id
             if not charter or ruled.kind != self.Kind.RULE:
                 raise ValidationError({"overrides": "an override names a rule of this workspace's charter"})
@@ -495,7 +495,7 @@ class EntryWatch(models.Model):
 
 
 class Revision(KnowledgeModel):
-    """One change to knowledge, with its reason. `doc` is empty while it proposes to create one."""
+    """One change to one doc, or to the record behind it, with its reason. `doc` is empty while there is none."""
 
     class Status(models.TextChoices):
         PROPOSED = "proposed"
@@ -518,6 +518,21 @@ class Revision(KnowledgeModel):
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
     decided_at = models.DateTimeField(null=True, blank=True)
+    note = models.TextField(blank=True, default="", db_default="")  # why it was rejected
+    address = models.CharField(max_length=512, blank=True, default="", db_default="")  # the doc's, when proposed
+    # who may read it while it has no doc: an item's readers, these projects' members, or the whole workspace
+    issue = models.ForeignKey("db.Issue", on_delete=models.CASCADE, null=True, blank=True, related_name="+")
+    projects = models.ManyToManyField(
+        "db.Project", db_table="squadron_ext_knowledge_revision_projects", related_name="+"
+    )
+    workspace_wide = models.BooleanField(default=False, db_default=False)
+    quote = models.TextField(blank=True, default="", db_default="")  # the cause's words
+    challenge = models.JSONField(null=True, blank=True)  # {"why", "alternative", "improves"}
+    challenged = models.ForeignKey(Entry, on_delete=models.SET_NULL, null=True, blank=True, related_name="challenges")
+    channel = models.CharField(max_length=8, blank=True, default="", db_default="")
+    api_token = models.ForeignKey("db.APIToken", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    client_session = models.CharField(max_length=255, blank=True, default="", db_default="")
+    client_agent = models.CharField(max_length=255, blank=True, default="", db_default="")
 
     class Meta:
         db_table = "squadron_ext_knowledge_revisions"
