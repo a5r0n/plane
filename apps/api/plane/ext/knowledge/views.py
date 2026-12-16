@@ -149,16 +149,16 @@ class KnowledgeBase(BaseAPIView):
     permission_classes = [WorkspaceEntityPermission]
     http_method_names = ["get"]
 
-    def address(self, entry):
-        """The address asked for; AddressError unless it names a doc, or an entry when `entry` is set."""
-        address = parse(self.request.query_params["address"])
+    def address(self, entry=None, text=None):
+        """The address asked for; AddressError unless it names an entry (`entry`), a doc (not `entry`) or either."""
+        address = parse(self.request.query_params["address"] if text is None else text)
         if address.form == "file":
             raise AddressError(f"{str(address)!r} is a file: read it in the repo")
         if address.form == "levels":
             raise AddressError("'levels' is the levels policy: read it from levels/")
         if entry and not address.key:
             raise AddressError(f"{str(address)!r} is a doc: name one entry, such as {address.doc}#R1")
-        if address.key and not entry:
+        if address.key and entry is False:
             raise AddressError(f"{str(address)!r} is an entry: read it from entries/")
         return address
 
