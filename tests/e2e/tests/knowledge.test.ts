@@ -45,6 +45,8 @@ const LEVELS = {
   policy: 2,
 };
 
+const rule = (id: string, more = {}) => ({ id, text: id, enforced_by: "agent", ...more });
+
 type Revision = { id: string; status: string; waits_on: string | null };
 
 describe("a knowledge revision", () => {
@@ -97,7 +99,6 @@ describe("a knowledge revision", () => {
     const fact = { op: "add", kind: "fact", section: "Labels and states", body: "Five states." };
     expect(await propose("project:E2E/profile", fact)).toMatchObject({ status: "applied", level: 0 });
 
-    const rule = (id: string, more = {}) => ({ id, text: id, enforced_by: "agent", ...more });
     const policy = {
       merge: ["production", "safety_checks", "not_approved", "owner_merges"].map((id) => rule(id)),
       l0: { repos: ["docs"], paths: ["docs/"], max_lines: 99, rules: [] },
