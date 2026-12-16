@@ -7,7 +7,8 @@ cd "$(git rev-parse --show-toplevel)"
 # --no-renames lists a moved file under its old path too
 files=$(git diff --no-renames --name-only "${1:-HEAD^1}" HEAD)
 
-if [ -z "$files" ] || grep -qE '^(apps/api/|docker-compose-test\.yml$|\.github/workflows/squadron-tests\.yml$|fork/api-changed\.sh$)' <<<"$files"; then
+# git quotes a path that holds a non-ASCII character, a quote or a backslash
+if [ -z "$files" ] || grep -qE '^"?(apps/api/|docker-compose-test\.yml$|\.github/workflows/squadron-tests\.yml$|fork/api-changed\.sh$)' <<<"$files"; then
   echo "run=true"
 else
   echo "run=false"

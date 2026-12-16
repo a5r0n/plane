@@ -14,4 +14,6 @@ def _clean_worker_redis():
     if os.environ.get("PYTEST_XDIST_WORKER"):
         from plane.settings.redis import redis_instance
 
-        redis_instance().flushdb()
+        client = redis_instance()
+        if client.connection_pool.connection_kwargs.get("db"):  # over TLS it ignores the URL's database and uses 0
+            client.flushdb()
