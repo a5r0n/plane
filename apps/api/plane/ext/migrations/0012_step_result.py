@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('squadron_ext', '0010_knowledge_local_marks'),
+        ('squadron_ext', '0011_knowledge_baselined_at'),
     ]
 
     operations = [
