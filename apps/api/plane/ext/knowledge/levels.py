@@ -12,6 +12,7 @@ from django.db.models import Q
 
 from plane.db.models import IssueActivity, State
 from plane.ext.knowledge.models import Doc, Entry, LevelsPolicy
+from plane.ext.knowledge.operations import ENTRY_COLUMNS
 from plane.ext.knowledge.policy import RULES, PolicyError, check
 
 log = logging.getLogger("plane.ext.knowledge")
@@ -43,8 +44,10 @@ def reviewers(policy):
     return set(policy["reviewers"]) if policy else set()
 
 
-def level(rules, policy):
+def level(rules, policy, reworded=False):
     """0 to 2, or None when it can't be told: without a policy only L0 is known."""
+    if reworded:  # whatever the policy says: the confirmation would cover words the owner never saw
+        return 2
     if policy is None:
         return 0 if all(RULES[rule][0] == 0 for rule in rules) else None
     levels = {rule["id"]: rule["level"] for rule in policy["knowledge"]}
@@ -80,6 +83,7 @@ class Judge:
     def __init__(self, edit, free, item=None, planned=False, challenged=None):
         self.edit, self.free, self.item = edit, free, item
         self.planned, self.challenged = planned and item is not None, challenged
+        self.reworded = False  # whether it edits what a confirmed entry says, which only an owner's own act may
         self.unproven = False  # whether it replaces a fact without saying where the new one is from
 
     def rules(self, done):
@@ -133,7 +137,13 @@ class Judge:
 
     def _edit(self, op, changed):
         (old,), new = changed
-        return self._alters(old, new, replaces=False) | self._overrides(new)
+        found = self._alters(old, new, replaces=False) | self._overrides(new)
+        said = (*ENTRY_COLUMNS, "overrides_id")  # all but its watches
+        if old.confirmed and any(getattr(old, field) != getattr(new, field) for field in said):
+            self.reworded = True
+            if not found & {"charter", "rule", "override"}:
+                found = found - {"free"} | {"confirmed"}
+        return found
 
     def _supersede(self, op, changed):
         olds, new = changed

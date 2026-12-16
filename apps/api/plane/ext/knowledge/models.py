@@ -587,6 +587,41 @@ class Citation(models.Model):
         ]
 
 
+class LocalMark(models.Model):
+    """An owner's comment or step note that matters only to its item, so no doc needs it."""
+
+    issue = models.ForeignKey("db.Issue", on_delete=models.CASCADE, related_name="squadron_local_marks")
+    comment = models.OneToOneField(
+        "db.IssueComment", on_delete=models.CASCADE, null=True, blank=True, related_name="squadron_local_mark"
+    )
+    step = models.OneToOneField(
+        "squadron_ext.WorkItemStep", on_delete=models.CASCADE, null=True, blank=True, related_name="local_mark"
+    )
+    text = models.TextField()  # what it said when marked: other words need a new mark
+    marked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "squadron_ext_knowledge_local_marks"
+        ordering = ("created_at", "id")
+        constraints = [
+            refuse(
+                Q(comment__isnull=False, step__isnull=True) | Q(comment__isnull=True, step__isnull=False),
+                "squadron_ext_kn_local_mark_place",
+                "a local mark is on a comment or on a step note",
+            ),
+        ]
+
+    @property
+    def stands(self):
+        """False once what it marked is deleted or says something else."""
+        if self.comment:
+            return self.comment.deleted_at is None and self.comment.comment_html == self.text
+        return self.step.note == self.text
+
+
 class LevelsPolicy(KnowledgeModel):
     """The workspace's one levels policy; no row means none is set."""
 

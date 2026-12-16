@@ -12,7 +12,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from plane.db.models import Issue, IssueActivity, Project
-from plane.ext.knowledge import approvals, causes, identities, levels, notify, operations
+from plane.ext.knowledge import approvals, causes, confirming, identities, levels, notify, operations
 from plane.ext.knowledge.access import Reader
 from plane.ext.knowledge.addresses import AddressError, parse
 from plane.ext.knowledge.models import Entry, Revision
@@ -114,14 +114,14 @@ def propose(request, reader, writer, workspace, body):
             _is_about(named, edit)
         judge = levels.Judge(edit, free, item, plan is not None, rule)
         rules = judge.rules(done)
-        level = levels.level(rules, policy)
+        level = levels.level(rules, policy, judge.reworded)
         if decider is None:
             if cause:
                 _came_from(cause, edit)
             elif judge.unproven:
                 raise RevisionError("a new fact needs its evidence: say where it's from, in from_source or a cause")
-            # quoting the owner isn't enough to change what agents are held to
-            if cause and address.form != "levels" and causes.is_owners_word(cause):
+            # quoting the owner isn't enough to change what agents are held to, or what the owner confirmed
+            if cause and address.form != "levels" and not judge.reworded and causes.is_owners_word(cause):
                 decider = cause.writer()
         reached = edit.reached_before | edit.reach()
         revision = Revision(
@@ -145,6 +145,10 @@ def propose(request, reader, writer, workspace, body):
         if applies:
             transaction.savepoint_commit(trial)
             _applied(revision, edit, done, decider)
+            if identities.is_owner(request.user.id):
+                confirming.touched(edit)
+            elif decider is not None:
+                confirming.written(edit, done)
         else:
             transaction.savepoint_rollback(trial)
             for op in done:
@@ -237,7 +241,7 @@ def _apply(revision, writer, decider, as_owner, actor_id, request=None):
     if not as_owner:
         judge = levels.Judge(edit, free, revision.item, _still_planned(revision), revision.challenged)
         rules = judge.rules(done)
-        level = levels.level(rules, policy)
+        level = levels.level(rules, policy, judge.reworded)
         if level not in (0, 1):
             transaction.savepoint_rollback(trial)
             revision.rules, revision.level = rules, level
@@ -246,6 +250,8 @@ def _apply(revision, writer, decider, as_owner, actor_id, request=None):
             return False
     transaction.savepoint_commit(trial)
     _applied(revision, edit, done, decider)
+    if as_owner:
+        confirming.touched(edit)
     reached = edit.reached_before | edit.reach()
     revision.save(disable_auto_set_user=request is None)
     revision.projects.set(reached)

@@ -79,6 +79,10 @@ def record_provenance(activities, request=None, agent=None):
         from plane.ext import blocks  # imports effects, which import this module
 
         blocks.on_activity(activities)
+        from plane.ext.knowledge import citations, confirming  # they import this module too
+
+        citations.on_activity(activities)
+        confirming.on_activity(activities)
     finally:
         ORIGIN.reset(token)
 
