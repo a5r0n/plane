@@ -617,10 +617,62 @@ class LocalMark(models.Model):
 
     @property
     def stands(self):
-        """False once what it marked is deleted or says something else."""
-        if self.comment:
-            return self.comment.deleted_at is None and self.comment.comment_html == self.text
-        return self.step.note == self.text
+        """False once what it marked says something else. Deleting a comment changes none of its words."""
+        return (self.comment.comment_html if self.comment else self.step.note) == self.text
+
+
+class KeptComment(models.Model):
+    """An owner's comment that the nightly purge erased for good, with what it said until that is dealt with."""
+
+    issue = models.ForeignKey("db.Issue", on_delete=models.CASCADE, related_name="+")
+    comment = models.UUIDField(unique=True)  # the id it had
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    text = models.TextField()  # blank once dealt with
+    words = models.CharField(max_length=64)  # a hash of the text, to know a step note that says the same
+    said_at = models.DateTimeField()
+    cleared = models.BooleanField(default=False)  # a revision had recorded it, or it was marked local
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "squadron_ext_knowledge_kept_comments"
+
+
+MARKED = ("feature", "entry", "activity", "kept")
+
+
+def one_mark_rule():
+    rule = Q()
+    for chosen in MARKED:
+        rule |= Q(**{f"{name}__isnull": name != chosen for name in MARKED}, step__isnull=chosen != "activity")
+    return rule
+
+
+class FoldbackMark(models.Model):
+    """One thing on an item's foldback list that was dealt with, where nothing else could say so."""
+
+    issue = models.ForeignKey("db.Issue", on_delete=models.CASCADE, related_name="+")
+    feature = models.ForeignKey(Feature, on_delete=models.CASCADE, null=True, blank=True, related_name="+")
+    entry = models.ForeignKey(Entry, on_delete=models.CASCADE, null=True, blank=True, related_name="+")  # a source
+    # a step note: the activity row that wrote it, and the step, which may be gone
+    activity = models.ForeignKey("db.IssueActivity", on_delete=models.CASCADE, null=True, blank=True, related_name="+")
+    step = models.UUIDField(null=True, blank=True)
+    kept = models.ForeignKey(KeptComment, on_delete=models.CASCADE, null=True, blank=True, related_name="+")
+    url = models.CharField(max_length=2048, blank=True, default="")  # what deals with it; blank: nothing to change
+    marked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "squadron_ext_knowledge_foldback_marks"
+        ordering = ("created_at", "id")
+        constraints = [
+            refuse(one_mark_rule(), "squadron_ext_kn_foldback_mark_one", "a foldback mark is on one thing"),
+            models.UniqueConstraint(fields=["issue", "feature"], name="squadron_ext_kn_foldback_feature"),
+            models.UniqueConstraint(fields=["issue", "entry"], name="squadron_ext_kn_foldback_entry"),
+            models.UniqueConstraint(fields=["activity", "step"], name="squadron_ext_kn_foldback_note"),
+            models.UniqueConstraint(fields=["kept"], name="squadron_ext_kn_foldback_kept"),
+        ]
 
 
 class LevelsPolicy(KnowledgeModel):

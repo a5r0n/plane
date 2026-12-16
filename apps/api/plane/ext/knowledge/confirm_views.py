@@ -138,7 +138,7 @@ class LocalMarkEndpoint(KnowledgeBase):
         if not isinstance(local, bool) or "quote" in data:
             return _error('send "comment" or "step", and maybe "local": true or false')
         try:
-            said = causes.find(Reader(request.user, slug, writing=True), data)
+            said = causes.find(Reader(request.user, slug, writing=True), data, gone=True)
         except RevisionError as exc:
             return _error(str(exc))
         place = {"comment": said.comment} if said.comment else {"step": said.step}
@@ -147,7 +147,7 @@ class LocalMarkEndpoint(KnowledgeBase):
             return Response(status=status.HTTP_204_NO_CONTENT)
         if not identities.readable():
             return _error("the config doesn't say who the owner is", status.HTTP_503_SERVICE_UNAVAILABLE)
-        if not causes.is_owners_word(said):
+        if not causes.is_owners(said):
             return _error("only the owner's own words are marked local")
         text = said.comment.comment_html if said.comment else said.step.note
         values = {"issue": said.issue, "text": text, "marked_by": request.user}

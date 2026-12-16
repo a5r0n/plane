@@ -20,6 +20,11 @@ from plane.ext.knowledge.confirm_views import (
     UnconfirmEndpoint,
 )
 from plane.ext.knowledge.context import ContextEndpoint, SessionContextEndpoint
+from plane.ext.knowledge.foldback_views import (
+    FoldbackMarkEndpoint,
+    SessionFoldbackEndpoint,
+    SessionFoldbackMarkEndpoint,
+)
 from plane.ext.knowledge.readiness import SessionReadinessEndpoint
 from plane.ext.knowledge.views import (
     DocEndpoint,
@@ -240,6 +245,11 @@ urlpatterns = [
         SessionReadinessEndpoint.as_view(),
         name="squadron-session-readiness",
     ),
+    path(
+        SESSION_PROJECT + "issues/<uuid:issue_id>/foldback/",
+        SessionFoldbackEndpoint.as_view(),
+        name="squadron-session-foldback",
+    ),
     path("v1/" + KNOWLEDGE + "docs/", DocEndpoint.as_view(), name="squadron-knowledge-docs"),
     path("v1/" + KNOWLEDGE + "entries/", EntryEndpoint.as_view(), name="squadron-knowledge-entries"),
     path(KNOWLEDGE + "docs/", SessionDocEndpoint.as_view(), name="squadron-session-knowledge-docs"),
@@ -254,6 +264,7 @@ urlpatterns = [
             ("confirm", ConfirmEndpoint, SessionConfirmEndpoint),
             ("unconfirm", UnconfirmEndpoint, SessionUnconfirmEndpoint),
             ("local-marks", LocalMarkEndpoint, SessionLocalMarkEndpoint),
+            ("foldback-marks", FoldbackMarkEndpoint, SessionFoldbackMarkEndpoint),
         )
         for prefix, label, view in (("v1/", "", v1), ("", "session-", session))
     ),

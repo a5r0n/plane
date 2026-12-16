@@ -36,10 +36,7 @@ class Cause:
         """What its writer said, without what a comment quotes of somebody else's."""
         if not self.comment:
             return self.step.note
-        markup, found = self.comment.comment_html, 1
-        while found:  # innermost first
-            markup, found = QUOTED.subn("", markup)
-        return html.unescape(strip_tags(markup))
+        return spoken(self.comment.comment_html)
 
     def short_quote(self):
         return len(self.quote.split()) < MIN_WORDS and _bare(self.quote) != _bare(self.text)
@@ -52,6 +49,14 @@ class Cause:
     def writer(self):
         """The id of the account whose words these are, or None when it can't be told."""
         return _comment_writer(self.comment) if self.comment else _note_writer(self.step)
+
+
+def spoken(markup):
+    """A comment's words, without what it quotes."""
+    found = 1
+    while found:  # innermost first
+        markup, found = QUOTED.subn("", markup)
+    return html.unescape(strip_tags(markup))
 
 
 def _bare(text):
@@ -84,8 +89,8 @@ def _note_writer(step):
     return None
 
 
-def find(reader, data):
-    """The Cause `data` names, among the items the caller reads."""
+def find(reader, data, gone=False):
+    """The Cause `data` names, among the items the caller reads. `gone` takes a deleted or wordless comment too."""
     if not isinstance(data, dict) or not set(data) <= {"comment", "step", "quote"}:
         raise RevisionError('cause takes "comment" or "step", and "quote"')
     if ("comment" in data) == ("step" in data):
@@ -99,11 +104,12 @@ def find(reader, data):
     except ValueError:
         raise RevisionError(f"{data[name]!r} is not a {name} id") from None
     model = IssueComment if name == "comment" else WorkItemStep
-    row = model.objects.filter(pk=pk, issue__in=reader.issues()).select_related("issue").first()
+    rows = model.all_objects if gone and name == "comment" else model.objects
+    row = rows.filter(pk=pk, issue__in=reader.issues()).select_related("issue").first()
     if row is None:
         raise RevisionError(f"no {name} {pk} that you can read")
     cause = Cause(row.issue, quote=quote.strip(), **{name: row})
-    if not cause.text.strip():
+    if not cause.text.strip() and not (gone and cause.comment):
         raise RevisionError(f"{name} {pk} holds no words")
     return cause
 
@@ -111,3 +117,16 @@ def find(reader, data):
 def is_owners_word(cause):
     writer = cause.writer()
     return writer is not None and identities.is_owner(writer)
+
+
+def posted_by(comment, owners):
+    """The owner who posted it, or None. Its description keeps who sent it, as an edit can name another `actor`."""
+    sent_by = comment.description.created_by_id if comment.description else None
+    return next((pk for pk in (comment.actor_id, sent_by) if str(pk) in owners), None)
+
+
+def is_owners(cause):
+    """Whether an owner wrote it, even if someone edited or deleted it since: theirs to keep, not their word."""
+    if cause.comment is None:
+        return is_owners_word(cause)
+    return posted_by(cause.comment, identities.owners()) is not None

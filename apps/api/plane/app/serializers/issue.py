@@ -713,6 +713,7 @@ class IssueCommentSerializer(BaseSerializer):
             "updated_by",
             "created_at",
             "updated_at",
+            "description",  # squadron
         ]
 
     def validate(self, attrs):
