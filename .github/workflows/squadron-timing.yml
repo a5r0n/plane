@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        set: [tips]
+        set: [ladder, migrations]
         n: [0, 1, 2]
     steps:
       - uses: actions/checkout@v6
@@ -39,7 +39,7 @@ jobs:
             api-tests.platform=linux/amd64
             api-tests.tags=img-api
             api-tests.cache-from=type=gha,scope=backend
-      - run: docker build -q -t img-slim -f fork/Dockerfile.timing apps/api && docker compose -f docker-compose-test.yml pull -q --ignore-buildable
+      - run: docker build -q -t img-dev -f apps/api/Dockerfile.dev apps/api && docker compose -f docker-compose-test.yml pull -q --ignore-buildable
       - name: Run
         run: |
           cat > /tmp/one.sh <<'S'
@@ -47,7 +47,7 @@ jobs:
           # one.sh <variant>
           v=$1
           git checkout -q HEAD -- apps/api; rm -f apps/api/result.xml
-          img=img-api; cmd='"pytest", "-n", "auto", "--maxprocesses", "8", "--junitxml=/code/result.xml"'; extra=()
+          img=img-api; cmd='"pytest", "-n", "logical", "--maxprocesses", "8", "--junitxml=/code/result.xml"'; extra=()
           jit='  test-db: {command: ["postgres", "-c", "jit=off"]}'
           health() { for s in test-db test-redis test-mq test-minio; do echo "  $s: {healthcheck: {interval: 1s, retries: 60}}"; done; }
           case $v in
@@ -103,7 +103,7 @@ jobs:
             workers) vs=(w2 w3 w4 w6) ;;
             ladder) vs=(before hasher parallel image) ;;
             extras) vs=(image jit nosync rabbit health) ;;
-            migrations) vs=(mbefore mimage mjit mnosync) ;;
+            migrations) vs=(mbefore mimage) ;;
           esac
           bad=0; k=${#vs[@]}
           for ((i=0; i<k; i++)); do bash /tmp/one.sh "${vs[$(( (i+N) % k ))]}" || bad=1; done

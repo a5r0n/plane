@@ -31,11 +31,11 @@ docker compose -f docker-compose-test.yml up \
 - `--build` rebuilds the `api-tests` image when `Dockerfile.api` or `requirements/*.txt` change.
 - `--abort-on-container-exit` stops the dependency services as soon as `api-tests` exits.
 - `--exit-code-from api-tests` propagates pytest's exit code so this works in CI.
-- The default command runs the tests in parallel, one worker per core and at most 8, each with its own test database and Redis database.
+- The default command runs the tests in parallel, one worker per logical core and at most 8, each with its own test database and Redis database.
 
 ### Filtered runs
 
-Use `docker compose run` to override the default command with your own. A `pytest` you pass this way runs serially; add `-n auto --maxprocesses 8` to run it in parallel.
+Use `docker compose run` to override the default command with your own. A `pytest` you pass this way runs serially; add `-n logical --maxprocesses 8` to run it in parallel.
 
 ```bash
 # Only unit tests (marker defined in pytest.ini)

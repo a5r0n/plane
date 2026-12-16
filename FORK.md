@@ -830,8 +830,9 @@ non-draft PRs to `squadron`, as the `Backend tests` check. It and `Migrations` r
 touches `apps/api/`, `docker-compose-test.yml`, the workflow or `fork/api-changed.sh`, the script that
 decides; on other PRs both report green without running anything. When they run, no test is skipped.
 
-The tests run in parallel, one worker per core and at most 8 (`pytest -n auto --maxprocesses 8`, the
-compose file's default command). A worker gets its own test database from pytest-django and its own
+The tests run in parallel, one worker per logical core and at most 8 (`pytest -n logical
+--maxprocesses 8`, the compose file's default command): 4 on a GitHub runner, the fastest of 2, 3, 4
+and 6 there. A worker gets its own test database from pytest-django and its own
 Redis database from `plane/settings/test.py` (Valkey has 16), which `apps/api/conftest.py` empties
 before each test, because the order of tests on a worker varies. RabbitMQ and MinIO are shared. The
 test settings also use a fast password hasher, because nearly every test creates a user.

@@ -4,8 +4,8 @@
 
 **Edit:** `api-tests` builds from `Dockerfile.api`, not `Dockerfile.dev`
 
-**Why:** It's a fifth of the size, and CI already caches it for the E2E job, so the test jobs needn't build their own
+**Why:** It's a fifth of the size and builds in seconds, because CI already caches it for the E2E job, so the test jobs needn't build their own
 
-**Edit:** `api-tests` runs `pytest -n auto --maxprocesses 8` by default
+**Edit:** `api-tests` runs `pytest -n logical --maxprocesses 8` by default
 
-**Why:** The full suite takes a quarter of the time or less in parallel; a command given to `run` still replaces it, so subsets stay serial
+**Why:** The full suite takes about half the time or less in parallel; a command given to `run` still replaces it, so subsets stay serial
