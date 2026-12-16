@@ -1,9 +1,13 @@
 {
   "ci": {
     "params": ["pr"],
-    "match": { "pr": "[0-9]+" },
+    "optional": ["head"],
+    "match": { "pr": "[0-9]+", "head": "[0-9a-f]{7,40}" },
     "field": "github",
     "same": "head_sha",
+    "prior": "before",
+    "order": "received",
+    "since": "head",
     "done": {
       "verb": "ci",
       "json": { "pr": "*/pull/{pr}", "verdict": "passed" },

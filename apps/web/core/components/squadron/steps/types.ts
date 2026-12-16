@@ -20,6 +20,10 @@ export type TStepBlock = {
 };
 export type TStepRef = { id: string; title: string };
 
+// What an outcome runs on the item: state=<name>, assign=next|previous|<member>, or comment.
+export type TStepEffect = { effect: string; value: string | null };
+export type TStepEffects = Record<TStepAction["outcome"], TStepEffect[]>;
+
 export type TStep = {
   id: string;
   issue: string;
@@ -33,6 +37,7 @@ export type TStep = {
   created_at: string;
   updated_at: string;
   actions: TStepAction[];
+  effects?: TStepEffects;
   // What this step waits on, and what waits on it.
   blocked_by?: TStepBlock[];
   blocks?: TStepBlock[];

@@ -36,6 +36,11 @@ def _check(name, spec):
     params = spec.get("params", [])
     if not isinstance(params, list) or not all(isinstance(p, str) for p in params):
         raise ConfigError(f"wait type {name!r}: params must be a list of names")
+    optional = spec.get("optional", [])
+    if not isinstance(optional, list) or not all(isinstance(p, str) for p in optional):
+        raise ConfigError(f"wait type {name!r}: optional must be a list of names")
+    if "since" in spec and (spec["since"] not in params + optional or not spec.get("same")):
+        raise ConfigError(f"wait type {name!r}: since must name a parameter, and needs same")
     if not any(outcome in spec for outcome in ("done", "failed")):
         raise ConfigError(f"wait type {name!r} needs a done or failed matcher")
     for outcome in OUTCOMES:
@@ -52,14 +57,14 @@ def _check(name, spec):
             except Exception as exc:
                 raise ConfigError(f"wait type {name!r}: {outcome}.note: {exc}") from None
     match = spec.get("match", {})
-    if not isinstance(match, dict) or not set(match) <= set(params):
+    if not isinstance(match, dict) or not set(match) <= set(params + optional):
         raise ConfigError(f"wait type {name!r}: match must map its params to patterns")
     for key, pattern in match.items():
         try:
             re.compile(pattern)
         except (re.error, TypeError) as exc:
             raise ConfigError(f"wait type {name!r}: match.{key}: {exc}") from None
-    return {**spec, "params": params, "match": match}
+    return {**spec, "params": params, "optional": optional, "match": match}
 
 
 @lru_cache(maxsize=8)

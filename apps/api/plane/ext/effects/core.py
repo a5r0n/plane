@@ -141,6 +141,14 @@ def actions_of(detail, actor_id):
     return resolve(detail, actor_id).get("actions", [])
 
 
+def effects_of(detail, actor_id):
+    """{"done": [{"effect", "value"}, ...], "failed": [...]}: what each outcome will run."""
+    found = resolve(detail, actor_id)
+    return {
+        outcome: [{"effect": name, "value": value} for name, value in found.get(outcome, [])] for outcome in OUTCOMES
+    }
+
+
 def finishes(old, new):
     """[(step id, outcome)] for steps that moved from open to done or failed between two step payloads."""
     as_list = lambda value: value if isinstance(value, list) else [value] if value else []  # noqa: E731
