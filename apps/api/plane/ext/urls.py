@@ -9,6 +9,7 @@ from plane.ext.epics.urls import epic_patterns
 from plane.ext.feed import WorkspaceActivityFeedEndpoint
 from plane.ext.github.views import webhook as github_webhook
 from plane.ext.history import HistoryEndpoint
+from plane.ext.knowledge.views import DocEndpoint, EntryEndpoint, SessionDocEndpoint, SessionEntryEndpoint
 from plane.ext.pages import ProjectPageAPIEndpoint
 from plane.ext.properties import (
     ItemCustomFieldsEndpoint,
@@ -47,6 +48,7 @@ from plane.ext.templates import (
 from plane.ext.work_items import WorkItemListCreateAPIEndpoint
 
 PROJECT = "v1/workspaces/<str:slug>/projects/<uuid:project_id>/"
+KNOWLEDGE = "workspaces/<str:slug>/knowledge/"
 SESSION_PROJECT = "workspaces/<str:slug>/projects/<uuid:project_id>/"
 PAGES = PROJECT + "pages/"
 ITEMS = ("work-items", "issues")
@@ -206,6 +208,10 @@ urlpatterns = [
         ItemCustomFieldsEndpoint.as_view(http_method_names=["get", "patch"]),
         name="squadron-session-custom-fields",
     ),
+    path("v1/" + KNOWLEDGE + "docs/", DocEndpoint.as_view(), name="squadron-knowledge-docs"),
+    path("v1/" + KNOWLEDGE + "entries/", EntryEndpoint.as_view(), name="squadron-knowledge-entries"),
+    path(KNOWLEDGE + "docs/", SessionDocEndpoint.as_view(), name="squadron-session-knowledge-docs"),
+    path(KNOWLEDGE + "entries/", SessionEntryEndpoint.as_view(), name="squadron-session-knowledge-entries"),
     path("users/me/push/config/", ConfigEndpoint.as_view(http_method_names=["get"]), name="squadron-push-config"),
     path(
         "users/me/push/subscriptions/",

@@ -10,6 +10,7 @@ from django.conf import settings
 from django.db import models
 
 from plane.db.models import ProjectBaseModel
+from plane.ext.knowledge import models as knowledge  # noqa: F401  registers its tables
 
 
 class WorkItemStep(ProjectBaseModel):

@@ -604,6 +604,70 @@ Known limits:
   changes the other;
 - "Add existing" on an epic offers other epics, so epics can nest.
 
+## Knowledge
+
+Docs of short entries, each doc anchored to the one thing it governs (`plane/ext/knowledge/`). This
+part stores them and reads them; nothing writes them over the API yet.
+
+**Docs** (`Doc`). The kinds, and what each is anchored to: `charter` (the workspace), `product` (a
+project), `project_profile` (a project or a project group), `repo_profile` (a repo or a repo group),
+`feature`, `design` and `spec` (a work item or epic), and `reference` (any of these, or the
+workspace). A kind's statuses, sections and soft budget are in code, on `Doc`; `budget` on a doc
+replaces its kind's.
+
+**Entries** (`Entry`). A statement is at most 400 characters; only a `text` block may be longer. A
+rule, decision or must hold needs a reason. These are database constraints, so no write path skips
+them. An entry's key (`M3`: a prefix per kind and a number) comes from a counter kept per doc, so a
+key is never used twice, even after its entry is deleted. A `floor` rule in the charter can't be
+overridden; `overrides` names the charter rule an entry overrides.
+
+**What they hang on.** `Repo` (per workspace, serving any number of its projects, and the same thing
+as the `repo:<name>` label there), `Group` (repos or projects sharing one profile; a repo or project
+is in one at most), `Feature` (a tree per project, with the repos or folders that implement it) and
+`FeatureChange` (the features a work item changes). Deleted names stay reserved. `Revision`,
+`Citation` and `LevelsPolicy` have tables, and no API yet.
+
+**Addresses** (`addresses.py`, the one parser):
+
+| Address                                                  | Names                                     |
+| -------------------------------------------------------- | ----------------------------------------- |
+| `charter`                                                | the charter                               |
+| `KEY-12/spec`, `KEY-12/design`                           | a work item's spec or design              |
+| `feature:<project>/<slug>`                               | a feature doc                             |
+| `repo:<name>/profile`, `group:<name>/profile`            | a profile                                 |
+| `project:<project>/profile`, `project:<project>/product` | a project's profile or product doc        |
+| `ref:<slug>`                                             | a reference                               |
+| any of these, then `#<key>`                              | one entry                                 |
+| `repo:<name>:<path>`, then maybe `#<heading>`            | a file in a repo, which isn't stored here |
+
+`<project>` is the project's identifier. Addresses are case-sensitive, and in a URL `#` must be sent
+as `%23`.
+
+**Reads**, under `v1/workspaces/<slug>/knowledge/` (API key) and `workspaces/<slug>/knowledge/` (the
+web app's session):
+
+- `docs/?address=<doc>`: the doc, its anchor and its active entries.
+- `entries/?address=<entry>`: one entry, whatever its status, so an old citation still resolves.
+- `entries/?search=<text>`: active entries whose body or reason holds the text, ignoring case.
+- `entries/?watches=repo:<name>:<path>`: active entries watching the path or a folder above it.
+  Repeat `watches` to ask about several paths.
+
+The two lists are paginated, 100 at most. A bad address or question answers 400 saying what's wrong.
+
+**Who reads what** (`access.py`). Every caller must be a member of the workspace, and then:
+
+- the charter and references on the workspace go to all of them;
+- a doc on a project, feature or work item goes to that project's members;
+- a repo's or group's doc goes to the members of any project it reaches, and to nobody when it
+  reaches none;
+- a guest in a project that doesn't let guests view everything reads only the docs of work items
+  they created;
+- being a workspace admin adds nothing.
+
+A doc the caller may not read answers the same 404 as one that doesn't exist. Addresses, projects,
+repos and work items the caller can't see are left out of what they can. Archiving a work item
+keeps its docs readable.
+
 ## Images
 
 `.github/workflows/squadron-images.yml` builds `backend`, `frontend`, `admin`, `space` and `live`
@@ -662,6 +726,8 @@ API token, project), then checks cross-service flows:
   writes need celery, so pytest covers them.
 - `tests/step-blocks.test.ts`: two items waiting on each other's steps: a loop refused, the waiter
   held Blocked after its first step's effect starts it, then both run through.
+- `tests/knowledge.test.ts`: the knowledge reads with nothing stored: an empty search, a doc that
+  isn't there, a bad address. Nothing writes knowledge over the API yet; pytest covers the rest.
 - `tests/activity-feed.test.ts`: the workspace feed: a new reader, ack then an empty wait, a step
   waking a held request, and a plain request served while more feed requests are held than there
   are workers.
@@ -690,6 +756,10 @@ the `squadron_ext` label, so its numbers never collide with upstream's `db` ones
   It never alters, drops or adds columns to an upstream table. The previous image then still runs
   against the new schema, so rolling back is deploying the previous image.
 - Every `RunPython` has a `reverse_code`.
+
+`plane/ext/tests/test_migrations_additive.py` reads the SQL of every fork migration and fails on one
+that touches an upstream table or takes anything away from ours. It can't read `RunPython`, so it
+fails on that too: one that's needed gets named in the test, with its reason.
 
 The `Migrations` check (`.github/workflows/squadron-tests.yml`) runs on every non-draft PR to
 `squadron`: it applies all migrations, fails if `makemigrations --check --dry-run` finds a model
