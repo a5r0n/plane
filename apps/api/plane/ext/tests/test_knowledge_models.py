@@ -26,7 +26,7 @@ from plane.ext.knowledge.models import (
 )
 from plane.ext.models import WorkItemStep
 from plane.ext.tests.conftest import make_issue
-from plane.ext.tests.helpers import run_in_threads
+from plane.ext.tests.helpers import levels_policy, run_in_threads
 
 pytestmark = pytest.mark.django_db
 
@@ -302,9 +302,9 @@ def test_a_citation_is_in_a_comment_or_a_step_note(charter, project, create_user
 
 
 def test_a_workspace_has_one_levels_policy(workspace):
-    LevelsPolicy.objects.create(workspace=workspace, policy={"reviewers": []})
+    LevelsPolicy.objects.create(workspace=workspace, policy=levels_policy())
     with pytest.raises((ValidationError, IntegrityError)), transaction.atomic():
-        LevelsPolicy.objects.create(workspace=workspace)
+        LevelsPolicy.objects.create(workspace=workspace, policy=levels_policy())
 
 
 def test_hard_deleting_an_item_takes_its_docs(spec, normal):

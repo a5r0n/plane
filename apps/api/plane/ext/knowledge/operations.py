@@ -7,13 +7,25 @@
 Nothing here decides who may apply: `run` always writes, and the caller rolls back what may only be proposed.
 Every write goes through a model's save(), where the rules live."""
 
+import copy
+
 from django.core.exceptions import ValidationError
 from django.db import connection
 from django.db.models import ForeignKey, Max
 
-from plane.db.models import Project
+from plane.db.models import Project, WorkspaceMember
 from plane.ext.knowledge.addresses import Address, AddressError, clean_path, parse
-from plane.ext.knowledge.models import Doc, Entry, EntryWatch, Feature, FeatureChange, FeatureRepo, Group, Repo
+from plane.ext.knowledge.models import (
+    Doc,
+    Entry,
+    EntryWatch,
+    Feature,
+    FeatureChange,
+    FeatureRepo,
+    Group,
+    LevelsPolicy,
+    Repo,
+)
 
 GAP = 1000.0  # sort_order spacing
 MAX_OPERATIONS = 100
@@ -56,11 +68,12 @@ FIELDS = {
     "edit": {"key": TEXT, **ENTRY},
     "supersede": {"keys": LIST, "kind": TEXT, **ENTRY},
     "retire": {"key": TEXT},
+    "levels": {"policy": OBJECT},
 }
 NEEDS = {"add": ("kind", "section", "body"), "edit": ("key",), "supersede": ("keys", "body"), "retire": ("key",)}
 CLEARS = ("group", "overrides", "parent", "budget")  # null empties these
 # only one kind of address has the record behind these
-ONLY_ON = {"repo": "repo", "feature": "feature", "changes": "spec"}
+ONLY_ON = {"repo": "repo", "feature": "feature", "changes": "spec", "levels": "levels"}
 ENTRY_COLUMNS = ("section", "body", "reason", "floor", "from_source", "target", "readable", "required", "public_docs")
 
 
@@ -155,13 +168,14 @@ class Edit:
         self.on = None  # the anchor itself, None while it doesn't exist
         self.doc = reader.doc_at(address)
         self.touched = []  # entry keys
+        self.changed = []  # per operation: ([each entry it changes, as it was], the entry it leaves), or None
         self._find_anchor()
-        self.existed = self.doc is not None or self.on is not None or self.address.form == "charter"
+        self.existed = self.doc is not None or self.on is not None or self.address.form in ("charter", "levels")
         self.reached_before = self.reach() if self.existed else set()
 
     def _find_anchor(self):
         form, reader, address = self.address.form, self.reader, self.address
-        if form == "charter":
+        if form in ("charter", "levels"):
             return
         if form == "reference":
             if self.doc is not None:
@@ -231,6 +245,9 @@ class Edit:
             name = op["op"]
             if name in ONLY_ON and self.address.form != ONLY_ON[name]:
                 raise RevisionError(f"{name} goes with a {ONLY_ON[name]} address, not {self.address.doc}")
+            if self.address.form == "levels" and name != "levels":
+                raise RevisionError(f"'levels' takes only the levels operation, not {name}")
+            self.changed.append(None)
             try:
                 result = getattr(self, f"_{name}")({key: value for key, value in op.items() if key != "op"})
             except ValidationError as exc:
@@ -249,6 +266,20 @@ class Edit:
             skip.add("status")  # its clean() fills and checks it
         row.clean_fields(exclude=skip)
         row.save(**({"created_by_id": self.author_id} if adding else {}))
+
+    def _levels(self, data):
+        """Replace the whole policy."""
+        row = LevelsPolicy.objects.filter(workspace_id=self.workspace_id).first()
+        before = None if row is None else {"policy": row.policy}
+        row = row or LevelsPolicy(workspace_id=self.workspace_id)
+        row.policy = data["policy"]
+        self._save(row)
+        members = WorkspaceMember.objects.filter(workspace_id=self.workspace_id, is_active=True)
+        known = {str(pk) for pk in members.values_list("member_id", flat=True)}
+        for user_id in row.policy["reviewers"]:
+            if user_id not in known:
+                raise RevisionError(f"levels: reviewer {user_id} is not a member of this workspace")
+        return {"before": before}
 
     def _projects(self, names):
         out = []
@@ -424,6 +455,8 @@ class Edit:
                 entry.overrides = self.reader.entry_at(address) if address.key else None
                 if entry.overrides is None:
                     raise RevisionError(f"no entry {data['overrides']!r} to override")
+                if entry.overrides.status != Entry.Status.ACTIVE:
+                    raise RevisionError(f"{data['overrides']} is {entry.overrides.status}: override an active rule")
 
     def _watch(self, entry, values):
         """Replace the watches; those on repos the caller can't see stay."""
@@ -459,18 +492,20 @@ class Edit:
         last = Entry.objects.filter(doc=doc).aggregate(last=Max("sort_order"))["last"] or 0
         entry = Entry(doc=doc, kind=data["kind"], sort_order=last + GAP)
         self._create(entry, data)
+        self.changed[-1] = ([], entry)
         return {"touches": [entry.key], "before": None}
 
     def _edit(self, data):
         entry = self._active(data["key"])
         if "body" in data and entry.kind != Entry.Kind.TEXT:
             raise RevisionError(f"edit: {entry.address} is cited by its words, so supersede it to change them")
-        before = entry_state(entry)
+        before, old = entry_state(entry), copy.copy(entry)
         self._fill(entry, data)
         self._save(entry)
         if "watches" in data:
             self._watch(entry, data["watches"])
         self.touched.append(entry.key)
+        self.changed[-1] = ([old], entry)
         return {"touches": [entry.key], "before": {entry.key: before}}
 
     def _supersede(self, data):
@@ -489,6 +524,7 @@ class Edit:
             setattr(entry, field, getattr(first, field))
         entry.overrides = first.overrides
         self._create(entry, data, first.watches.select_related("repo"))
+        self.changed[-1] = (old, entry)
         for one in old:
             one.status, one.superseded_by = Entry.Status.SUPERSEDED, entry
             self._save(one)
@@ -501,6 +537,7 @@ class Edit:
         entry.status = Entry.Status.RETIRED
         self._save(entry)
         self.touched.append(entry.key)
+        self.changed[-1] = ([entry], entry)
         return {"touches": [entry.key], "before": {entry.key: before}}
 
 

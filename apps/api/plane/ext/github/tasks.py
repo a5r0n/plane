@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from plane.db.models import IssueActivity
 from plane.ext.github import cache, ci, config, events, match
+from plane.ext.knowledge import revisions
 from plane.ext.models import ActivityProvenance
 from plane.ext.waits.core import on_activity
 
@@ -100,7 +101,9 @@ def handle(repo, project_id, entry):
         value["received"] = entry.get("received")  # orders draft state by when the event came
     if not _write_once(project_id, issue_id, delivery, fact, value):
         return
-    if fact["verb"] == "checks":
+    if fact["verb"] == "merged":
+        revisions.apply_with_merge(issue_id, config.actor())
+    elif fact["verb"] == "checks":
         _schedule_ci(project_id, issue_id, url, fact["sha"], ci.SETTLE)
     elif fact["verb"] == "draft" and not fact["data"]["draft"] and fact["sha"]:
         # leaves time for the run a ready PR starts to be requested

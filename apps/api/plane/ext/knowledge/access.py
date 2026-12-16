@@ -6,7 +6,7 @@
 
 from django.db.models import Q
 
-from plane.db.models import Issue, Project, ProjectMember
+from plane.db.models import Issue, IssueComment, Project, ProjectMember
 from plane.db.models.project import ROLE
 from plane.ext.knowledge.models import ANCHORS, Doc, Entry, Feature, Group, Repo, Revision
 
@@ -37,6 +37,9 @@ class Reader:
         return Issue.objects.filter(
             Q(project_id__in=self.projects) | Q(project_id__in=self.own_items_only, created_by=self.user)
         )
+
+    def comments(self):
+        return IssueComment.objects.filter(issue__in=self.issues().values("pk"))
 
     def repos(self):
         return Repo.objects.filter(
@@ -91,6 +94,8 @@ class Reader:
 
     def doc_at(self, address):
         """The readable doc at a parsed address, or None, whether it's missing or not theirs."""
+        if address.form == "levels":  # the policy, which is not a doc
+            return None
         where = {
             "charter": lambda: {"kind": "charter"},
             "reference": lambda: {"kind": "reference", "slug": address.name},

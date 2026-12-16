@@ -14,7 +14,7 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from plane.db.models import Workspace
-from plane.ext.knowledge import identities, revisions
+from plane.ext.knowledge import identities, levels, revisions
 from plane.ext.knowledge.access import Reader
 from plane.ext.knowledge.addresses import AddressError, parse
 from plane.ext.knowledge.models import Revision
@@ -87,9 +87,10 @@ def revision_data(reader, rows):
     rows = list(rows)
     names = Names(reader)
     causes = {row.cause_comment or row.cause_step for row in rows} - {None}
+    wanted = {cause.issue_id for cause in causes} | {row.item_id for row in rows} - {None}
     items = {
         issue.pk: f"{issue.project.identifier}-{issue.sequence_id}"
-        for issue in reader.issues().filter(pk__in={cause.issue_id for cause in causes}).select_related("project")
+        for issue in reader.issues().filter(pk__in=wanted).select_related("project")
     }
 
     def cause_of(row):
@@ -109,13 +110,24 @@ def revision_data(reader, rows):
         rule = row.challenged.address if row.challenged else None
         return {"rule": rule if rule and names.sees("entry", rule) else None, **row.challenge}
 
+    def plan_of(row):
+        """Its words are a comment's, so only for those who read the item it's on."""
+        if row.plan is None or row.item_id not in items:
+            return None
+        if "entry" in row.plan:
+            return row.plan if names.sees("entry", row.plan["entry"]) else None
+        return row.plan if reader.comments().filter(pk=row.plan["comment"]).exists() else None
+
     return [
         {
             "id": row.pk,
             "address": row.address,
             "status": row.status,
             "level": row.level,
-            "waits_on": "owner" if row.status == Revision.Status.PROPOSED else None,
+            "rules": row.rules,
+            "waits_on": waits_on(row),
+            "item": items.get(row.item_id),
+            "plan": plan_of(row),
             "reason": row.reason,
             "operations": [names.operation(op) for op in row.operations],
             "challenge": challenge_of(row),
@@ -133,6 +145,12 @@ def revision_data(reader, rows):
         }
         for row in rows
     ]
+
+
+def waits_on(row):
+    if row.status != Revision.Status.PROPOSED:
+        return None
+    return "review" if row.level == 1 else "owner"
 
 
 def moment(params, name):
@@ -164,6 +182,8 @@ class RevisionBase(KnowledgeBase):
             return _error(str(exc))
         except revisions.Conflict as exc:
             return _error(str(exc), status.HTTP_409_CONFLICT)
+        except revisions.Denied as exc:
+            return _error(str(exc), status.HTTP_403_FORBIDDEN)
         except IntegrityError:
             return _error("something else changed this at the same time: try again", status.HTTP_409_CONFLICT)
         reader = Reader(request.user, slug)  # what they read may have just changed
@@ -171,7 +191,8 @@ class RevisionBase(KnowledgeBase):
 
 
 class RevisionEndpoint(RevisionBase):
-    """POST proposes. GET lists, newest first: ?address=, ?since=&until=, ?status=, ?challenge=true|false."""
+    """POST proposes. GET lists, newest first: ?address=, ?since=&until=, ?status=, ?item=KEY-1,
+    ?challenge=true|false."""
 
     def get(self, request, slug):
         params, reader = request.query_params, Reader(request.user, slug)
@@ -190,6 +211,8 @@ class RevisionEndpoint(RevisionBase):
                 if marked not in ("true", "false"):
                     raise RevisionError("challenge is true or false")
                 found = found.filter(challenge__isnull=marked == "false")
+            if params.get("item"):
+                found = found.filter(item=revisions.find_item(reader, params["item"]))
             if params.get("address"):
                 found = self.history(reader, found, parse(params["address"]))
         except (RevisionError, AddressError) as exc:
@@ -250,7 +273,7 @@ class RevisionDetailEndpoint(RevisionBase):
 
 
 class DecideEndpoint(RevisionBase):
-    """POST {"decision": "accept"} or {"decision": "reject", "note": ...}; the owner's alone."""
+    """POST {"decision": "accept"} or {"decision": "reject", "note": ...}: an owner, or at L1 a reviewer."""
 
     http_method_names = ["post"]
 
@@ -261,16 +284,17 @@ class DecideEndpoint(RevisionBase):
             owner = str(request.user.id) in identities.owners()
         except identities.IdentityError as exc:
             return _error(f"nothing can be decided: {exc}", status.HTTP_503_SERVICE_UNAVAILABLE)
-        if not owner:
+        workspace = Workspace.objects.get(slug=slug)
+        if not owner and str(request.user.id) not in levels.reviewers(levels.load(workspace.pk)):
             return _error("only an owner account decides a revision", status.HTTP_403_FORBIDDEN)
         body = request.data if isinstance(request.data, dict) else {}
         decision = body.get("decision")
         if decision not in ("accept", "reject"):
             return _error("decision is accept or reject")
         if decision == "reject":
-            return self.answer(request, slug, lambda: revisions.reject(request, pk, body.get("note")))
+            return self.answer(request, slug, lambda: revisions.reject(request, pk, body.get("note"), owner))
         writer = Reader(request.user, slug, writing=True)
-        return self.answer(request, slug, lambda: revisions.accept(request, writer, pk))
+        return self.answer(request, slug, lambda: revisions.accept(request, writer, pk, owner))
 
 
 # the web app's session twins

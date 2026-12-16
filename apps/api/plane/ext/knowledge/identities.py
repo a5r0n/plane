@@ -55,3 +55,11 @@ def is_owner(user_id):
         return str(user_id) in owners()
     except IdentityError:
         return False
+
+
+def readable():
+    """Whether the config says who the owner is; nothing applies by itself while it doesn't."""
+    try:
+        return bool(owners())
+    except IdentityError:
+        return False

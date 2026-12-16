@@ -24,6 +24,7 @@ DOC_FORMS = {
     "profile": rf"project:(?P<project>{PROJECT})/profile",
     "product": rf"project:(?P<project>{PROJECT})/product",
     "reference": rf"ref:(?P<name>{SLUG})",
+    "levels": r"levels",
 }
 _DOCS = {form: re.compile(pattern) for form, pattern in DOC_FORMS.items()}
 _FILE = re.compile(rf"repo:(?P<name>{NAME}):(?P<path>[^#\x00]+)(?:#(?P<heading>[^\x00]+))?", re.DOTALL)
@@ -57,6 +58,7 @@ class Address:
             "profile": f"project:{self.project}/profile",
             "product": f"project:{self.project}/product",
             "reference": f"ref:{self.name}",
+            "levels": "levels",
             "file": f"repo:{self.name}:{self.path}",
         }[self.form]
 

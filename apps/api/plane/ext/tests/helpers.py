@@ -62,3 +62,28 @@ def run_in_threads(count, fn):
     if errors:
         raise errors[0]
     return out
+
+
+def levels_policy(*reviewers, **levels):
+    """A whole levels policy holding today's rules; `levels` changes a knowledge rule's level."""
+    from plane.ext.knowledge.policy import RULES
+
+    def rule(name, text, enforced_by="agent", **more):
+        return {"id": name, "text": text, "enforced_by": enforced_by, **more}
+
+    return {
+        "merge": [
+            rule("production", "A fault a revert doesn't undo within minutes, or one that reaches other people."),
+            rule("safety_checks", "A deny rule, a merge or deploy guard, the review gate or these levels."),
+            rule("not_approved", "A hard rule or a new capability that no approved plan names."),
+            rule("owner_merges", "The owner said they merge it.", "code"),
+        ],
+        "l0": {
+            "repos": ["squadron"],
+            "paths": ["skills/", "docs/", "tower/tests/", "*.md"],
+            "max_lines": 99,
+            "rules": [rule("no_tower_code", "No Tower code."), rule("no_guard", "No change to a guard.")],
+        },
+        "reviewers": [str(pk) for pk in reviewers],
+        "knowledge": [rule(name, text, "code", level=levels.get(name, level)) for name, (level, text) in RULES.items()],
+    }

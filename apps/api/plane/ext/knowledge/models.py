@@ -13,6 +13,7 @@ from django.db.models.lookups import LessThanOrEqual
 
 from plane.db.models.base import BaseModel
 from plane.ext.knowledge.addresses import KEY, NAME, SLUG, Address, clean_path
+from plane.ext.knowledge.policy import PolicyError, check
 
 MAX_STATEMENT = 400
 NOT_BLANK = r"\S"
@@ -467,6 +468,8 @@ class Entry(KnowledgeModel):
                 raise ValidationError({"overrides": "an override names a rule of this workspace's charter"})
             if ruled.floor:
                 raise ValidationError({"overrides": f"{ruled.address} is a floor rule, which nothing may override"})
+            if not self.reason.strip():
+                raise ValidationError({"overrides": "an override needs a reason"})
 
     @transaction.atomic
     def save(self, *args, **kwargs):
@@ -533,6 +536,10 @@ class Revision(KnowledgeModel):
     api_token = models.ForeignKey("db.APIToken", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     client_session = models.CharField(max_length=255, blank=True, default="", db_default="")
     client_agent = models.CharField(max_length=255, blank=True, default="", db_default="")
+    rules = models.JSONField(default=list, db_default=[])  # what set its level, from policy.RULES
+    # the work item whose review decides it
+    item = models.ForeignKey("db.Issue", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    plan = models.JSONField(null=True, blank=True)  # {"comment", "quote"} or {"entry"}: where the owner approved it
 
     class Meta:
         db_table = "squadron_ext_knowledge_revisions"
@@ -582,3 +589,9 @@ class LevelsPolicy(KnowledgeModel):
 
     class Meta:
         db_table = "squadron_ext_knowledge_levels_policies"
+
+    def clean(self):
+        try:
+            check(self.policy)
+        except PolicyError as exc:
+            raise ValidationError(str(exc)) from None
