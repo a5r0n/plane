@@ -28,13 +28,14 @@ docker compose -f docker-compose-test.yml up \
   --exit-code-from api-tests
 ```
 
-- `--build` rebuilds the `api-tests` image when `Dockerfile.dev` or `requirements/*.txt` change.
+- `--build` rebuilds the `api-tests` image when `Dockerfile.api` or `requirements/*.txt` change.
 - `--abort-on-container-exit` stops the dependency services as soon as `api-tests` exits.
 - `--exit-code-from api-tests` propagates pytest's exit code so this works in CI.
+- The default command runs the tests in parallel, one worker per logical core and at most 8, each with its own test database and Redis database.
 
 ### Filtered runs
 
-Use `docker compose run` to override the default `pytest` command. Anything you pass after the service name is forwarded to pytest.
+Use `docker compose run` to override the default command with your own. A `pytest` you pass this way runs serially; add `-n logical --maxprocesses 8` to run it in parallel.
 
 ```bash
 # Only unit tests (marker defined in pytest.ini)
@@ -67,7 +68,7 @@ docker compose -f docker-compose-test.yml down -v
 | `test-redis` | `valkey/valkey:7.2.11-alpine`                       | Cache / Celery broker                         |
 | `test-mq`    | `rabbitmq:3.13.6-management-alpine`                 | Task queue                                    |
 | `test-minio` | `docker.io/pgsty/silo:RELEASE.2026-09-16T00-00-00Z` | S3-compatible object storage                  |
-| `api-tests`  | built from `apps/api/Dockerfile.dev`                | Installs `requirements/test.txt`, runs pytest |
+| `api-tests`  | built from `apps/api/Dockerfile.api`                | Installs `requirements/test.txt`, runs pytest |
 
 All four dependencies expose health checks; `api-tests` waits for `service_healthy` on each via `depends_on`, so pytest only starts once the stack is ready.
 

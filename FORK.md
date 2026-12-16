@@ -870,7 +870,21 @@ in the file.
 ## Backend tests
 
 `.github/workflows/squadron-tests.yml` runs the full Django suite from `docker-compose-test.yml` on
-every non-draft PR to `squadron`, as the `Backend tests` check. No test is skipped.
+non-draft PRs to `squadron`, as the `Backend tests` check. It and `Migrations` run only when the PR
+touches `apps/api/`, `docker-compose-test.yml`, the workflow or `fork/api-changed.sh`, the script that
+decides; on other PRs both report green without running anything. When they run, no test is skipped.
+
+The tests run in parallel, one worker per logical core and at most 8 (`pytest -n logical
+--maxprocesses 8`, the compose file's default command): 4 on a GitHub runner, the fastest of 2, 3, 4
+and 6 there. A worker gets its own test database from pytest-django and its own
+Redis database from `plane/settings/test.py` (Valkey has 16), which `apps/api/conftest.py` empties
+before each test, because the order of tests on a worker varies. RabbitMQ and MinIO are shared. The
+test settings also use a fast password hasher, because nearly every test creates a user.
+
+The image is `Dockerfile.api`, the one the E2E job builds. CI reads E2E's layer cache and never writes
+to it; `requirements/test.txt` is installed when the container starts. Both jobs also check for a file
+the container writes when it's done, because Compose can exit 0 when a service dies before the tests
+start.
 
 `docker-compose-test.yml` sets `API_KEY_RATE_LIMIT` to `100000/minute` under the `api-tests`
 service's `environment:`, which overrides the value from `apps/api/.env`, so local runs and CI get
@@ -948,10 +962,10 @@ the `squadron_ext` label, so its numbers never collide with upstream's `db` ones
 that touches an upstream table or takes anything away from ours. It can't read `RunPython`, so it
 fails on that too: one that's needed gets named in the test, with its reason.
 
-The `Migrations` check (`.github/workflows/squadron-tests.yml`) runs on every non-draft PR to
-`squadron`: it applies all migrations, fails if `makemigrations --check --dry-run` finds a model
-change without a migration in `db` or `squadron_ext`, then undoes the fork migrations
-(`migrate squadron_ext zero`) and applies them again.
+The `Migrations` check (`.github/workflows/squadron-tests.yml`) runs on non-draft PRs to `squadron`
+that touch the API (Backend tests, above): it applies all migrations, fails if
+`makemigrations --check --dry-run` finds a model change without a migration in `db` or
+`squadron_ext`, then undoes the fork migrations (`migrate squadron_ext zero`) and applies them again.
 
 ## Versions
 
