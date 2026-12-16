@@ -104,6 +104,8 @@ def letters(text):
         ("<div><h2>Done</h2><div><p>A.</p></div></div>", [("Done", "A.")]),
         ("<h2>Goal</h2><p>A.<br>B.</p>", [("Goal", "A.\nB.")]),
         ("<h2>Goal</h2><p><strong>Bold</strong> start.</p>", [("Goal", "Bold start.")]),
+        ("<h2>Goal</h2><p>A.</p><p>Done:</p><p>B.</p>", [("Goal", "A."), ("Done", "B.")]),
+        ("<p><em><strong>Done:</strong></em> A.</p>", [("Done", "A.")]),
         ("<h2>Goal</h2><p></p><!-- no --><ul><li></li></ul>", []),
         ("<p>No headings at all.</p>", []),
         ("", []),
@@ -120,6 +122,29 @@ def test_a_heading_it_cannot_place_ends_the_section_and_is_named(name):
     found, notes = read(markup)
     assert found == [("Behaviour", "A."), ("Goal", "B.")]
     assert notes == [f"not copied, not a spec heading: {name!r}"]
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "<strong>Done</strong> (after deploy):",
+        "<strong>Owner steps</strong>, before the live checks:",
+        "<b>What we saw</b> (on a phone, twice): it is slow.",
+        "<span><strong>Ideas</strong></span>, best first:",
+    ],
+)
+@pytest.mark.parametrize("before", ["", "<h2>Out of scope</h2><ul><li>Printing.</li></ul>"])
+def test_a_bold_label_with_more_than_a_name_ends_the_section_and_is_named(label, before):
+    found, notes = read(f"{before}<p>{label}</p><ul><li>Not this.</li></ul><h2>Goal</h2><p>B.</p>")
+    assert found == ([("Out of scope", "Printing.")] if before else []) + [("Goal", "B.")]
+    assert notes == [f"not copied, not a spec heading: {BeautifulSoup(label, 'html.parser').get_text()!r}"]
+
+
+def test_a_plain_paragraph_that_may_be_a_heading_is_copied_and_named():
+    assert read("<h2>Behaviour</h2><p>It shows:</p><ul><li>A.</li></ul>") == (
+        [("Behaviour", "It shows:"), ("Behaviour", "A.")],
+        ["copied, but may be a heading: Behaviour: 'It shows:'"],
+    )
 
 
 def test_what_has_no_words_is_named():

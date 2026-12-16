@@ -716,7 +716,9 @@ starts with the bold name and a colon), each paragraph and top bullet becomes an
 unconfirmed, in one applied revision by the `--as` account. That account needs to be in the project. The
 output lists every open item with what was found, and:
 
-- any other heading, whose text is not copied;
+- any other heading, whose text is not copied, up to the next one it knows. A paragraph that starts bold
+  and has a colon outside the bold, such as "**Done** (after deploy):", counts as one;
+- a plain paragraph that ends with a colon. It is copied, but may be a heading;
 - a statement stored as `text`: a must hold that gives no reason, or one over 400 characters. The reason
   is the statement's own words from "because" or ", so" on.
 

@@ -93,23 +93,33 @@ def _blocks(node):
             yield child
 
 
+def _name(text):
+    """The section a heading names, or None."""
+    return SECTIONS.get(re.sub(r"\s+", " ", text.rstrip(": ")).lower())
+
+
 def _heading(block):
     """(its text, what follows it in the same paragraph), or None when the block isn't a heading."""
-    if not isinstance(block, Tag):
+    if not isinstance(block, Tag) or block.name not in {*HEADINGS, "p"}:
         return None
-    if block.name in HEADINGS:
-        return block.get_text().strip(), None
-    inside = [child for child in _blocks(block)] if block.name == "p" else []
-    if not inside or not isinstance(inside[0], Tag) or inside[0].name not in ("strong", "b"):
+    text = block.get_text().strip()
+    if block.name in HEADINGS or _name(text):
+        return text, None
+    first = block.find(string=lambda string: string.strip() and not isinstance(string, Comment))
+    bold = first and first.find_parent(["strong", "b"])
+    if not bold:
         return None
-    text, after = inside[0].get_text().strip(), inside[1:]
-    colon_after = bool(after) and isinstance(after[0], NavigableString) and after[0].lstrip().startswith(":")
-    if not (text.endswith(":") or colon_after or not after):
-        return None  # a paragraph that only starts bold
-    if colon_after:
-        after[0].replace_with(after[0].lstrip()[1:])
-    inside[0].extract()
-    return text, block
+    label = bold.get_text().strip()
+    after = text[len(label) :].lstrip()
+    if label.endswith(":") or after.startswith(":") or not after:
+        bold.extract()
+        if after.startswith(":"):
+            colon = block.find(string=lambda string: string.strip())
+            colon.replace_with(colon.lstrip()[1:])
+        return label, block
+    if after.endswith(":") or re.match(r"\([^)]*\)\s*:", after):
+        return text, None  # it labels what follows, but with more than a name
+    return None  # a paragraph that only starts bold
 
 
 def read(markup):
@@ -119,9 +129,9 @@ def read(markup):
         heading = _heading(block)
         if heading:
             name, block = heading
-            section = SECTIONS.get(re.sub(r"\s+", " ", name.rstrip(": ")).lower())
+            section = _name(name)
             if section is None and name:
-                notes.append(f"not copied, not a spec heading: {name!r}")
+                notes.append(f"not copied, not a spec heading: {name[:80]!r}")
             if block is None:
                 continue
         if section is None:
@@ -134,6 +144,8 @@ def read(markup):
             text = _clean(_words(unit))
             if text:
                 found.append((section, text))
+            if text.endswith(":") and not is_list:
+                notes.append(f"copied, but may be a heading: {section}: {text[:80]!r}")
     return found, notes
 
 
