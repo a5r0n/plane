@@ -411,6 +411,41 @@ class TestHead:
         pushed(item, sha=NEW)
         assert path(item)[0].status == "failed" and step_rows(item) == before
 
+    def test_a_repeated_push_keeps_a_failure_that_landed_before_it(self, client, item):
+        set_path(client, item, HEAD)
+        ci(item, "failed", sha=NEW, failed=["test"])
+        pushed(item, sha=NEW)
+        assert path(item)[0].status == "failed"
+        before = step_rows(item)
+        pushed(item, sha=NEW)
+        assert path(item)[0].status == "failed" and step_rows(item) == before
+
+    def test_a_repeated_push_keeps_a_wait_failed_by_hand(self, client, item):
+        set_path(client, item, HEAD)
+        pushed(item, sha=NEW)
+        patch(client, item, "ci", status="failed", note="stopped")
+        pushed(item, sha=NEW)
+        assert (path(item)[0].status, path(item)[0].note) == ("failed", "stopped")
+
+    def test_a_named_head_whose_push_is_written_late_still_ends_on_the_newest(self, client, item):
+        set_path(client, item, [{"title": "ci", "detail": f"wait: ci pr={PR} head={NEW}"}, *HEAD[1:]])
+        github(item, "pushed", pr=URL, head_sha=NEWER, before=NEW, received=3)
+        ci(item, "passed", sha=NEWER)
+        assert path(item)[0].status == "pending"  # NEW isn't seen yet
+        github(item, "pushed", pr=URL, head_sha=OLD, before="d" * 40, received=1)
+        github(item, "pushed", pr=URL, head_sha=NEW, before=OLD, received=2)
+        assert path(item)[0].result == {"head": NEWER}
+        ci(item, "passed", sha=NEW)
+        assert path(item)[0].result == {"head": NEWER}
+
+    def test_a_skipped_step_between_the_wait_and_the_next_is_passed_over(self, client, item):
+        set_path(client, item, [HEAD[0], {"title": "extra", "status": "skipped"}, *HEAD[1:]])
+        ci(item, "passed", sha=OLD)
+        response = patch(client, item, "deliver", status="done", note=f"head: {NEW}")
+        assert response.status_code == status.HTTP_409_CONFLICT and OLD in response.json()["error"]
+        pushed(item, sha=NEW)
+        assert statuses(item)[:3] == [("ci", "pending"), ("extra", "skipped"), ("deliver", "pending")]
+
     def test_a_verdict_that_lands_before_its_push_still_decides(self, client, item):
         set_path(client, item, HEAD)
         ci(item, "failed", sha=OLD, failed=["test"])

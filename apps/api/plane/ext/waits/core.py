@@ -153,16 +153,18 @@ class Events:
             if outcome in (DONE, FAILED):
                 self.verdicts.append((index, outcome, row, head))
             else:
-                self._move(index, row, head, value.get(spec.get("prior")))
+                self._move(index, row, head, value.get(spec.get("prior")), value.get(spec.get("order")))
 
-    def _move(self, index, row, head, prior):
+    def _move(self, index, row, head, prior, at):
+        if self.moves and at and self.moves[-1][4] and at < self.moves[-1][4]:
+            return  # it came before the last one, and its row was written late
         if self.same and self.moves:
-            _, _, last, last_prior = self.moves[-1]
+            _, _, last, last_prior, _ = self.moves[-1]
             if head == last:  # a repeat
                 return
             if head == last_prior and prior != last:  # a late event for the head the last one replaced
                 return
-        self.moves.append((index, row, head, prior))
+        self.moves.append((index, row, head, prior, at))
 
     @property
     def head(self):

@@ -225,8 +225,10 @@ It's null on every other step, and cleared when the step's status changes. For a
   an optional `match` (param → regex the value must fully match), a `field`, and `done`, `failed` and `reset`
   matchers: a `verb` plus `fnmatch` patterns on `new_value` or its JSON keys, with `{param}` filled
   in (glob characters escaped); `note` is a template over the row's JSON keys (lists joined with
-  `, `). With `same: <key>`, a verdict counts only when its key equals the newest reset row's; a repeated
-  reset, or with `prior: <key>` a late one for the head the newest replaced, is ignored. `optional` lists
+  `, `). With `same: <key>`, a verdict counts only when its key equals the newest reset row's. A repeated
+  reset is ignored, and so is a late one: with `prior: <key>` one for the head the newest replaced, and with
+  `order: <key>` any whose time (when the event came) is before the newest's, such as pushes parked until
+  the PR was linked. `optional` lists
   params a step may leave out, and `since: <param>` names the one whose head must be seen before any verdict counts.
 - `ci pr=<n> [head=<sha>]` (digits; 7 to 40 hex digits): the `github` `ci` row of PR number `<n>` in any repo linked to the
   workspace, so two linked repos with the same PR number share it; `passed` → done, `failed` → failed with the failing

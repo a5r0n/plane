@@ -6,6 +6,7 @@
     "field": "github",
     "same": "head_sha",
     "prior": "before",
+    "order": "received",
     "since": "head",
     "done": {
       "verb": "ci",
