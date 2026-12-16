@@ -8,6 +8,7 @@ from django.db.models import Q
 
 from plane.db.models import Issue, IssueComment, Project, ProjectMember
 from plane.db.models.project import ROLE
+from plane.ext.knowledge import specs
 from plane.ext.knowledge.models import ANCHORS, Doc, Entry, Feature, Group, Repo, Revision
 
 TARGETS = ("project", "repo", "group", "feature__project", "issue__project")  # what an address is made of
@@ -93,7 +94,8 @@ class Reader:
         )
 
     def doc_at(self, address):
-        """The readable doc at a parsed address, or None, whether it's missing or not theirs."""
+        """The readable doc at a parsed address, or None, whether it's missing or not theirs. Every item has a
+        spec, so one that's missing is created."""
         if address.form == "levels":  # the policy, which is not a doc
             return None
         where = {
@@ -111,11 +113,22 @@ class Reader:
             "profile": lambda: {"kind": "project_profile", "project__identifier": address.project},
             "product": lambda: {"kind": "product", "project__identifier": address.project},
         }[address.form]()
-        return self.docs().filter(**where).first()
+        found = self.docs().filter(**where).first()
+        if found is None and address.form == "spec":
+            at = {"project__identifier": address.project, "sequence_id": address.number}
+            item = self.issues().filter(**at).values_list("pk", flat=True).first()
+            found = item and self.specs([item]).first()
+        return found
 
     @staticmethod
     def _issue(address):
         return {"issue__project__identifier": address.project, "issue__sequence_id": address.number}
+
+    def specs(self, issue_ids):
+        """The specs of those of these items the caller reads, created where missing."""
+        issues = self.issues().filter(pk__in=issue_ids)
+        specs.ensure(issues.select_related("state"))
+        return self.docs().filter(kind=Doc.Kind.SPEC, issue__in=issues.values("pk"))
 
     def entries_at(self, addresses):
         """The readable entries at these entry addresses, whatever their status."""

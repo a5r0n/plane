@@ -23,6 +23,7 @@ from plane.ext import blocks
 from plane.ext.effects import core as effects
 from plane.ext.epics.routes import CYCLE, MODULE, P, W
 from plane.ext.knowledge import citations
+from plane.ext.knowledge.item_reads import SpecFieldMixin
 from plane.ext.models import ActivityProvenance, WorkItemStep
 from plane.ext.provenance import AGENT_HEADER, current_origin, from_request, record_provenance
 from plane.ext.properties import CustomFieldsMixin
@@ -564,9 +565,9 @@ class SessionStepReorderEndpoint(Session, StepReorderEndpoint):
     pass
 
 
-class WorkItemDetailAPIEndpoint(CustomFieldsMixin, StepFieldsMixin, IssueDetailAPIEndpoint):
+class WorkItemDetailAPIEndpoint(SpecFieldMixin, CustomFieldsMixin, StepFieldsMixin, IssueDetailAPIEndpoint):
     pass
 
 
-class WorkItemByIdentifierAPIEndpoint(CustomFieldsMixin, StepFieldsMixin, WorkspaceIssueAPIEndpoint):
+class WorkItemByIdentifierAPIEndpoint(SpecFieldMixin, CustomFieldsMixin, StepFieldsMixin, WorkspaceIssueAPIEndpoint):
     pass
