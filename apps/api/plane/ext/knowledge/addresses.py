@@ -32,9 +32,9 @@ _KEY = re.compile(KEY)
 _FORMS = "|".join(re.sub(r"\?P<\w+>", "?:", form.replace(PROJECT, r"\w+")) for form in DOC_FORMS.values())
 _ENTRY = re.compile(rf"(?<![\w/:#.-])(?:{_FORMS})#{KEY}(?!\w)")  # in running text, and not inside a URL or a path
 _BULLET = re.compile(r"\s*(?:(?:[-*+•]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?[`*_\[(]*")
-_CLOSE = r"[`*_\])]*(?:\([^()\s]*\))?[`*_]*"  # the markup after an address, a link's target included
+_CLOSE = r"[`*_\])]*(?:\([^()\s]*\)[`*_]*)?"  # the markup after an address, a link's target included
 _NEXT = re.compile(rf"{_CLOSE}\s*,\s*[`*_\[(]*")
-_LAST = re.compile(rf"{_CLOSE}(?:\s*[.,;]?\s*$|\s*:(?!\S)|\s+[-–—]+\s)")  # the line ends, or a description follows
+_LAST = re.compile(rf"{_CLOSE}(?:\s*(?:[.,;]\s*)?$|\s*:(?!\S)|\s+[-–—]+\s)")  # the line ends, or a description follows
 
 
 class AddressError(ValueError):

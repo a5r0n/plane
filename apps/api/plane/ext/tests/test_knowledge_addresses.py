@@ -4,6 +4,8 @@
 
 """The address parser: every form, both ways, and what it refuses."""
 
+import time
+
 import pytest
 
 from plane.ext.knowledge.addresses import Address, AddressError, covering, find, listed, parse
@@ -132,3 +134,10 @@ charter#R9 is wrong, drop it
 - charter#R9, which is wrong
 - charter#R9:not a description"""
     assert [address.key for address in listed(text)] == ["R1", "R2", "M3", "R4", "R5", "R6", "R7"]
+
+
+@pytest.mark.parametrize("run", ["*", "]", " ", "\t", ",", "-", "(", "](x)", "charter#R1, "])
+def test_a_long_run_in_a_line_is_read_quickly(run):
+    started = time.monotonic()
+    listed(f"charter#R1{run * 20000}x")
+    assert time.monotonic() - started < 2
