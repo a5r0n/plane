@@ -11,72 +11,25 @@ env:
   COMPOSE_PROJECT_NAME: squadron-tests
 
 jobs:
+  # Every variant of a set runs on one machine, since machines differ by up to 2x; each set runs on several.
   time:
-    name: ${{ matrix.v }}
+    name: ${{ matrix.set }} ${{ matrix.n }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        v:
-          - tests before
-          - tests hasher
-          - tests parallel
-          - tests image 1
-          - tests image 2
-          - tests image 3
-          - tests jit 1
-          - tests jit 2
-          - tests nosync 1
-          - tests nosync 2
-          - tests rabbit 1
-          - tests rabbit 2
-          - tests health 1
-          - tests health 2
-          - migrations before
-          - migrations image 1
-          - migrations image 2
-          - migrations jit
-          - migrations nosync
+        set: [ladder, extras, migrations]
+        n: [0, 1, 2]
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 2
-      - name: Set up the variant
-        env:
-          V: ${{ matrix.v }}
-        run: |
-          nproc; date +%s > /tmp/start
-          cp apps/api/.env.example apps/api/.env
-          read -r kind idea _ <<<"$V"
-          echo "IDEA=$idea" >> "$GITHUB_ENV"; echo "KIND=$kind" >> "$GITHUB_ENV"
-          echo "services: {}" > ov.yml
-          X="--junitxml=/code/result.xml"
-          cmd='"pytest", "-n", "auto", "--maxprocesses", "8", "'$X'"'
-          case $idea in
-            before) git checkout HEAD^1 -- docker-compose-test.yml apps/api/plane/settings/test.py; cmd='"pytest", "'$X'"' ;;
-            hasher) git checkout HEAD^1 -- docker-compose-test.yml; cmd='"pytest", "'$X'"' ;;
-            parallel) git checkout HEAD^1 -- docker-compose-test.yml ;;
-          esac
-          {
-            echo "services:"
-            echo "  api-tests:"
-            echo "    command: [$cmd]"
-            case $idea in
-              jit) echo '  test-db: {command: ["postgres", "-c", "jit=off"]}' ;;
-              nosync) echo '  test-db: {command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]}' ;;
-              rabbit) echo '  test-mq: {environment: {RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+sbwt none +sbwtdcpu none +sbwtdio none"}}' ;;
-              health)
-                for s in test-db test-redis test-mq test-minio; do echo "  $s: {healthcheck: {interval: 1s, retries: 60}}"; done ;;
-            esac
-          } > ov.yml
-          cat ov.yml
+      - run: cp apps/api/.env.example apps/api/.env && lscpu | grep "Model name"
       - uses: docker/setup-buildx-action@v4
-        if: env.IDEA != 'before' && env.IDEA != 'hasher' && env.IDEA != 'parallel'
         with:
           cleanup: false
       - uses: docker/bake-action@v7
-        if: env.IDEA != 'before' && env.IDEA != 'hasher' && env.IDEA != 'parallel'
         with:
           source: .
           files: docker-compose-test.yml
@@ -84,37 +37,70 @@ jobs:
           load: true
           set: |
             api-tests.platform=linux/amd64
-            api-tests.tags=squadron-tests-api-tests
+            api-tests.tags=img-api
             api-tests.cache-from=type=gha,scope=backend
-      - name: Build as before
-        if: env.IDEA == 'before' || env.IDEA == 'hasher' || env.IDEA == 'parallel'
-        run: docker compose -f docker-compose-test.yml build api-tests
+      - run: docker build -q -t img-dev -f apps/api/Dockerfile.dev apps/api && docker compose -f docker-compose-test.yml pull -q --ignore-buildable
       - name: Run
         run: |
-          date +%s > /tmp/built
+          cat > /tmp/one.sh <<'S'
+          #!/bin/bash
+          # one.sh <variant>
+          v=$1
+          git checkout -q HEAD -- apps/api; rm -f apps/api/result.xml
+          img=img-api; cmd='"pytest", "-n", "auto", "--maxprocesses", "8", "--junitxml=/code/result.xml"'; extra=()
+          jit='  test-db: {command: ["postgres", "-c", "jit=off"]}'
+          health() { for s in test-db test-redis test-mq test-minio; do echo "  $s: {healthcheck: {interval: 1s, retries: 60}}"; done; }
+          case $v in
+            before) git checkout -q HEAD^1 -- apps/api/plane/settings/test.py; rm -f apps/api/conftest.py; img=img-dev; cmd='"pytest", "--junitxml=/code/result.xml"' ;;
+            hasher) img=img-dev; cmd='"pytest", "--junitxml=/code/result.xml"' ;;
+            parallel) img=img-dev ;;
+            mbefore) img=img-dev ;;
+          esac
+          {
+            echo "services:"; echo "  api-tests:"; echo "    image: $img"; echo "    command: [$cmd]"
+            case $v in
+              jit) echo "$jit" ;;
+              nosync|mnosync) echo '  test-db: {command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]}' ;;
+              mjit) echo "$jit" ;;
+              rabbit) echo '  test-mq: {environment: {RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+sbwt none +sbwtdcpu none +sbwtdio none"}}' ;;
+              health) health ;;
+            esac
+          } > ov.yml
           C="docker compose -f docker-compose-test.yml -f ov.yml"
-          rc=0
-          if [ "$KIND" = tests ]; then
-            $C up --no-build --abort-on-container-exit --exit-code-from api-tests || rc=$?
-          else
-            $C run --rm api-tests sh -c '
-            set -e;
-            python manage.py migrate --no-input;
-            python manage.py makemigrations --check --dry-run db squadron_ext;
-            python manage.py migrate squadron_ext zero --no-input;
-            python manage.py migrate squadron_ext --no-input' || rc=$?
-          fi
-          date +%s > /tmp/ran
-          echo "RESULT|${{ matrix.v }}|rc=$rc|build=$(( $(cat /tmp/built) - $(cat /tmp/start) ))|run=$(( $(cat /tmp/ran) - $(cat /tmp/built) ))"
-          if [ "$KIND" = tests ]; then
-            python3 - <<'P'
-          import hashlib, xml.etree.ElementTree as E
+          s=$(date +%s); rc=0
+          case $v in
+            m*) $C run --rm api-tests sh -c '
+              set -e;
+              python manage.py migrate --no-input;
+              python manage.py makemigrations --check --dry-run db squadron_ext;
+              python manage.py migrate squadron_ext zero --no-input;
+              python manage.py migrate squadron_ext --no-input' > "log-$v.txt" 2>&1 || rc=$? ;;
+            *) $C up --no-build --abort-on-container-exit --exit-code-from api-tests > "log-$v.txt" 2>&1 || rc=$? ;;
+          esac
+          wall=$(( $(date +%s) - s )); $C down -v > /dev/null 2>&1
+          echo "RESULT|$SET|$N|$v|rc=$rc|wall=$wall"
+          if [ -f apps/api/result.xml ]; then
+            V=$v python3 - <<'P'
+          import hashlib, os, xml.etree.ElementTree as E
           s = next(E.parse("apps/api/result.xml").iter("testsuite"))
-          names = sorted(f"{c.get('classname')}::{c.get('name')}" for c in s.iter("testcase") if c.find("failure") is None and c.find("error") is None and c.find("skipped") is None)
-          print("SUITE|" + "|".join(f"{k}={s.get(k)}" for k in ("tests", "failures", "errors", "skipped", "time")) + f"|passed={len(names)}|names={hashlib.sha256(chr(10).join(names).encode()).hexdigest()[:12]}")
-          for c in s.iter("testcase"):
-              if c.find("failure") is not None or c.find("error") is not None:
-                  print("BAD|" + c.get("classname") + "::" + c.get("name"))
+          bad = [c for c in s.iter("testcase") if any(c.find(k) is not None for k in ("failure", "error", "skipped"))]
+          names = sorted(f"{c.get('classname')}::{c.get('name')}" for c in s.iter("testcase") if c not in bad)
+          print("|".join(["SUITE", os.environ["SET"], os.environ["N"], os.environ["V"]] + [f"{k}={s.get(k)}" for k in ("tests", "failures", "errors", "skipped", "time")] + [f"passed={len(names)}", "names=" + hashlib.sha256("\n".join(names).encode()).hexdigest()[:12]]))
+          for c in bad:
+              print("BAD|" + c.get("classname") + "::" + c.get("name"))
           P
           fi
+          [ $rc = 0 ] || tail -60 "log-$v.txt"
           exit $rc
+          S
+          case $SET in
+            ladder) vs=(before hasher parallel image) ;;
+            extras) vs=(image jit nosync rabbit health) ;;
+            migrations) vs=(mbefore mimage mjit mnosync) ;;
+          esac
+          bad=0; k=${#vs[@]}
+          for ((i=0; i<k; i++)); do bash /tmp/one.sh "${vs[$(( (i+N) % k ))]}" || bad=1; done
+          exit $bad
+        env:
+          SET: ${{ matrix.set }}
+          N: ${{ matrix.n }}
