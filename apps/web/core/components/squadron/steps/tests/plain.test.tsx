@@ -83,6 +83,12 @@ describe("effectLine", () => {
     );
   });
 
+  it("goes by the last effect of a kind, as the server runs them in order", () => {
+    const states = ["Todo", "Done"].map((value) => ({ effect: "state", value }));
+    const current = step({ effects: { done: states, failed: [] } });
+    expect(effectLine(current, [current], nameOf)).toBe("Finish sets it to Done.");
+  });
+
   it("says what finishes a wait, and nothing for a plain step", () => {
     const ci = step({ detail: "Checks.\nwait: ci pr=53 head=abcdef1" });
     expect(effectLine(ci, [ci], nameOf)).toBe("Finishes by itself when the checks on PR 53 pass.");

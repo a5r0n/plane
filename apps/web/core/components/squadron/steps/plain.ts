@@ -55,10 +55,10 @@ const phrase = (
   effects: TStepEffect[],
   who: (value: string) => string | undefined
 ): string | undefined => {
-  const valueOf = (name: string) => effects.find((effect) => effect.effect === name)?.value ?? undefined;
-  const assign = valueOf("assign");
+  // effects run in order, so the last of a kind decides
+  const last = Object.fromEntries(effects.map((effect) => [effect.effect, effect.value ?? undefined]));
+  const { assign, state } = last;
   const name = assign && who(assign);
-  const state = valueOf("state");
   const parts: string[] = [];
   if (effects.some((effect) => effect.effect === "comment")) parts.push("posts your note");
   if (name) parts.push(`${outcome === "failed" ? "sends it back" : "hands it"} to ${name}${state ? `, ${state}` : ""}`);

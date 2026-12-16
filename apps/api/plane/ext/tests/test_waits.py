@@ -477,11 +477,15 @@ class TestHead:
             patch(client, passed, "deliver", status="done", note=note),
             patch(client, passed, "deliver", action="Go", note=note),
             set_path(client, passed, entries),
+            client.post(
+                steps_url(passed), {"title": "new", "status": "done", "note": note, "position": 1}, format="json"
+            ),
         ):
             assert response.status_code == status.HTTP_409_CONFLICT
             assert OLD in response.json()["error"] and NEW in response.json()["error"]
         deliver.refresh_from_db()
         assert (deliver.status, deliver.note, step_rows(passed)) == ("pending", "", before)
+        assert len(path(passed)) == len(steps)
 
     @pytest.mark.parametrize("note", [f"head: {OLD}", f"head: {OLD[:7]}", "no commit named"])
     def test_deliver_is_taken_on_the_passed_head_or_with_none_named(self, client, passed, note):
