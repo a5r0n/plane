@@ -227,8 +227,10 @@ It's null on every other step, and cleared when the step's status changes. For a
   in (glob characters escaped); `note` is a template over the row's JSON keys (lists joined with
   `, `). With `same: <key>`, a verdict counts only when its key equals the newest reset row's. A repeated
   reset is ignored, and so is a late one: with `prior: <key>` one for the head the newest replaced, and with
-  `order: <key>` any whose time (when the event came) is before the newest's, such as pushes parked until
-  the PR was linked. `optional` lists
+  `order: <key>` (when the event came) any that came before the newest, such as pushes parked until the PR
+  was linked; one starting from the newest head at most 10 s "before" it counts as the next. With `order`,
+  a verdict counts by whether its row is later than the previous reset came, and a reset that came before a
+  head's verdict leaves that verdict standing unless a reset has started from that head. `optional` lists
   params a step may leave out, and `since: <param>` names the one whose head must be seen before any verdict counts.
 - `ci pr=<n> [head=<sha>]` (digits; 7 to 40 hex digits): the `github` `ci` row of PR number `<n>` in any repo linked to the
   workspace, so two linked repos with the same PR number share it; `passed` → done, `failed` → failed with the failing

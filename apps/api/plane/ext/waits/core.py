@@ -17,6 +17,7 @@ from plane.utils.exception_logger import log_exception
 WAIT_RE = re.compile(r"^[ \t]*(wait):[ \t]*([\w-]+)([^\n]*)$", re.M | re.I)  # one line
 PARAM_RE = re.compile(r"^([A-Za-z_][\w-]*)=(\S+)$")
 SCAN = 500  # newest rows of the type's field looked at per decision
+SWAP = 10  # seconds two resets handled at once may be stamped out of order
 DONE, FAILED, RESET = "done", "failed", "reset"
 HEAD_RE = re.compile(r"^[ \t]*head:[ \t]*`?([0-9a-f]{7,40})\b", re.M | re.I)  # a delivery note's commit
 
@@ -134,9 +135,9 @@ class Events:
     def __init__(self, spec, issue_id, params):
         from plane.db.models import IssueActivity
 
-        self.same = spec.get("same")
+        self.spec, self.same = spec, spec.get("same")
         self.pin = params.get(spec["since"]) if spec.get("since") else None
-        self.seen, self.verdicts, self.moves = set(), [], []
+        self.seen, self.left, self.verdicts, self.moves = set(), set(), [], []
         verbs = {spec[o]["verb"] for o in (DONE, FAILED, RESET) if spec.get(o)}
         rows = (
             IssueActivity.objects.filter(issue_id=issue_id, field=spec["field"], verb__in=verbs)
@@ -156,8 +157,11 @@ class Events:
                 self._move(index, row, head, value.get(spec.get("prior")), value.get(spec.get("order")))
 
     def _move(self, index, row, head, prior, at):
+        self.left.add(prior)
         if self.moves and at and self.moves[-1][4] and at < self.moves[-1][4]:
-            return  # it came before the last one, and its row was written late
+            # it came before the last one and was written late, unless it starts from it: then the stamps swapped
+            if prior != self.moves[-1][2] or self.moves[-1][4] - at > SWAP:
+                return
         if self.same and self.moves:
             _, _, last, last_prior, _ = self.moves[-1]
             if head == last:  # a repeat
@@ -174,15 +178,32 @@ class Events:
     def moved_by(self, row):
         return bool(self.moves) and self.moves[-1][1].id == row.id
 
+    def moved_from(self, judged):
+        """Whether the head has moved on from this one, which has a verdict."""
+        if self.head in (None, judged):
+            return False
+        at = self.moves[-1][4]
+        came = max((row.created_at.timestamp() for _, _, row, head in self.verdicts if head == judged), default=0)
+        # a push that came before the verdict, with none seen starting from this head, led up to it
+        return not at or at >= came or bool(self.left & {None, judged})
+
+    def failed_on(self, text):
+        """The head whose failure reads like this note, or None."""
+        for _, outcome, row, head in reversed(self.verdicts):
+            if outcome == FAILED and note(self.spec, outcome, row) == text:
+                return head
+        return None
+
     def decide(self):
         """(DONE or FAILED, row) for the newest head, or None."""
         if self.pin and not any(head.startswith(self.pin) for head in self.seen):
             return None  # the named commit's events aren't in yet
-        # a verdict may land before its own push, so it counts from the last move to another head on
+        # a verdict may land before its own push, so it counts from the last move to another head on,
+        # or from when that move came if its row was written late
         others = self.moves[:-1] if self.same else self.moves
-        since = others[-1][0] if others else -1
+        since, _, _, _, at = others[-1] if others else (-1, None, None, None, None)
         for index, outcome, row, head in reversed(self.verdicts):
-            if index <= since:
+            if index <= since and not (at and row.created_at.timestamp() > at):
                 break
             if not self.same or self.head is None or head == self.head:
                 return outcome, row
@@ -242,8 +263,7 @@ def reopen(issue, actor_id):
         if not wait:
             continue
         name, spec, params = wait
-        head = Events(spec, issue.id, params).head
-        if head and head != passed:
+        if Events(spec, issue.id, params).moved_from(passed):
             _finish(issue, step, "pending", "", actor_id, name)
 
 
@@ -298,7 +318,8 @@ def evaluate(issue_id, actor_id, row=None):
         if step.status == outcome and step.note == text:
             return
         if step.status != "pending":  # a failure moves only for a push or for this row's own verdict
-            if kind == RESET and events.moved_by(row):
+            judged = events.failed_on(step.note) if events.same else None
+            if kind == RESET and events.moved_by(row) and (judged is None or events.moved_from(judged)):
                 _finish(issue, step, "pending", "", actor_id, name)
                 row = None
                 continue

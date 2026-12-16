@@ -4,6 +4,7 @@
 
 import json
 import os
+import time
 from unittest import mock
 
 import pytest
@@ -437,6 +438,71 @@ class TestHead:
         assert path(item)[0].result == {"head": NEWER}
         ci(item, "passed", sha=NEW)
         assert path(item)[0].result == {"head": NEWER}
+
+    @pytest.mark.parametrize("verdict, failed", [("passed", ()), ("failed", ["test"])])
+    def test_older_pushes_written_after_the_verdict_leave_it_standing(self, client, item, verdict, failed):
+        came = time.time()
+        set_path(client, item, HEAD)
+        ci(item, verdict, sha=NEW, failed=failed)
+        step, before = path(item)[0], step_rows(item)
+        for n, (sha, prior) in enumerate([(NEWER, "d" * 40), (OLD, NEWER), (NEW, OLD)]):
+            github(item, "pushed", pr=URL, head_sha=sha, before=prior, received=came - 30 + n)
+            now = path(item)[0]
+            assert (now.status, now.note, now.result) == (step.status, step.note, step.result)
+        assert step_rows(item) == before
+
+    def test_a_verdict_counts_by_when_the_push_before_came(self, client, item):
+        came = time.time()
+        set_path(client, item, HEAD)
+        ci(item, "passed", sha=NEW)
+        github(item, "pushed", pr=URL, head_sha=OLD, before="d" * 40, received=came - 30)
+        patch(client, item, "ci", status="pending")
+        assert path(item)[0].status == "pending"  # only the older push is in
+        github(item, "pushed", pr=URL, head_sha=NEW, before=OLD, received=came - 29)
+        assert path(item)[0].result == {"head": NEW}
+
+    def test_late_pushes_that_start_from_the_passed_head_reopen_it(self, client, item):
+        came = time.time()
+        set_path(client, item, HEAD)
+        ci(item, "passed", sha=OLD)
+        patch(client, item, "deliver", status="done")
+        github(item, "pushed", pr=URL, head_sha=NEW, before=OLD, received=came - 30)
+        github(item, "pushed", pr=URL, head_sha=NEWER, before=NEW, received=came - 29)
+        patch(client, item, "deliver", status="pending")
+        assert path(item)[0].status == "pending"
+
+    def test_a_dropped_late_push_still_shows_the_passed_head_was_left(self, client, item):
+        came = time.time()
+        set_path(client, item, HEAD)
+        ci(item, "passed", sha=OLD)
+        github(item, "pushed", pr=URL, head_sha=NEWER, before=NEW, received=came - 29)
+        github(item, "pushed", pr=URL, head_sha=NEW, before=OLD, received=came - 30)
+        assert path(item)[0].status == "pending"
+
+    def test_a_newer_push_reopens_even_when_the_one_between_was_missed(self, client, passed):
+        github(passed, "pushed", pr=URL, head_sha=NEWER, before=NEW, received=time.time())
+        assert path(passed)[0].status == "pending"
+
+    def test_a_type_with_no_head_resets_a_failed_wait(self, client, item, tmp_path, monkeypatch):
+        spec = {"field": "github", "done": {"verb": "ok"}, "failed": {"verb": "bad"}, "reset": {"verb": "again"}}
+        (tmp_path / "types.json").write_text(json.dumps({"deploy": spec}))
+        monkeypatch.setenv(config.ENV, str(tmp_path / "types.json"))
+        set_path(client, item, [{"title": "deploy", "detail": "wait: deploy"}, {"title": "next"}])
+        github(item, "bad")
+        assert path(item)[0].status == "failed"
+        github(item, "again")
+        assert path(item)[0].status == "pending"
+
+    @pytest.mark.parametrize("gap, newest", [(1, NEWER), (60, NEW)])
+    def test_the_next_push_stamped_just_before_the_last_one_counts(self, client, item, gap, newest):
+        came = time.time()
+        set_path(client, item, HEAD)
+        github(item, "pushed", pr=URL, head_sha=NEW, before=OLD, received=came)
+        ci(item, "passed", sha=NEW)
+        github(item, "pushed", pr=URL, head_sha=NEWER, before=NEW, received=came - gap)
+        assert path(item)[0].status == ("pending" if newest == NEWER else "done")
+        ci(item, "passed", sha=NEWER)
+        assert path(item)[0].result == {"head": newest}
 
     def test_a_skipped_step_between_the_wait_and_the_next_is_passed_over(self, client, item):
         set_path(client, item, [HEAD[0], {"title": "extra", "status": "skipped"}, *HEAD[1:]])

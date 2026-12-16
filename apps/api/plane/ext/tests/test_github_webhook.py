@@ -692,6 +692,26 @@ def test_pushes_parked_before_the_link_dont_move_a_ci_wait_off_the_newest_head(e
 
 
 @pytest.mark.django_db
+def test_parked_pushes_written_after_the_verdict_leave_a_ci_wait_done(env, issue, scheduled):
+    first = "b" * 40
+    place = {"issue": issue, "project": issue.project, "workspace": issue.workspace}
+    wait = WorkItemStep.objects.create(title="ci", detail=f"wait: ci pr={PR}", sort_order=1, **place)
+    WorkItemStep.objects.create(title="deliver", sort_order=2, **place)
+    deliver("pull_request", pr_event("synchronize", before="d" * 40, head={"sha": first}))
+    deliver("pull_request", pr_event("synchronize", before=first, head={"sha": SHA}))
+    IssueLink.objects.create(url=URL, **place)
+    ci_run(("test", "success"))
+    settle(issue)
+    steps = IssueActivity.objects.filter(issue=issue, field="step")
+    before = steps.count()
+    tasks.github_retry(REPO.lower(), f"pr:{PR}")
+    assert [json.loads(r.new_value)["head_sha"] for r in rows(issue, verb="pushed")] == [first, SHA]
+    wait.refresh_from_db()
+    assert (wait.status, wait.result) == ("done", {"head": SHA})
+    assert steps.count() == before  # never reopened on the way
+
+
+@pytest.mark.django_db
 def test_a_retry_before_the_link_parks_the_events_again(env, issue, scheduled):
     deliver("pull_request", pr_event("closed", merged=True))
     tasks.github_retry(REPO.lower(), f"pr:{PR}")
