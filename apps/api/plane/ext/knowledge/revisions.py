@@ -247,7 +247,7 @@ def _apply(revision, writer, decider, as_owner, actor_id, request=None):
     transaction.savepoint_commit(trial)
     _applied(revision, edit, done, decider)
     reached = edit.reached_before | edit.reach()
-    revision.save()
+    revision.save(disable_auto_set_user=request is None)
     revision.projects.set(reached)
     write_rows(revision, edit, reached, actor_id, request)
     return True
