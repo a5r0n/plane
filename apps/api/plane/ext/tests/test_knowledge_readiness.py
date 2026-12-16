@@ -301,6 +301,12 @@ def test_a_limited_guest_is_told_only_of_their_own(client_of, clients, workspace
 
 
 def test_someone_outside_the_project_gets_404_from_the_twin(client_of, workspace, project, other_project, ready):
+    path = f"/api/workspaces/{workspace.slug}/projects/{other_project.id}/issues/{ready.id}/readiness/"
+    both = member(workspace, "both", [project, other_project])
+    web = client_of(both)
+    web.force_authenticate(user=both)
+    assert web.get(path.replace(str(other_project.id), str(project.id))).status_code == 200
+    assert web.get(path).status_code == 404  # not through a project it isn't in
     for name, projects in (("none", []), ("other", [other_project])):
         user = member(workspace, name, projects, workspace_role=20)
         web = client_of(user)

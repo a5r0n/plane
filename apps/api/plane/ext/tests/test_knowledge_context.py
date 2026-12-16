@@ -791,6 +791,20 @@ def test_nothing_from_a_project_the_caller_is_not_in(client_of, workspace, proje
     assert docs(response.json()) == [f"{key(mixed.item)}/spec", "charter"]
 
 
+def test_where_the_walk_stops_names_nothing_hidden(client_of, workspace, project, other_project):
+    """Long lines of items and features in EP, above an item in OT."""
+    item, line = make_issue(other_project, "Mine"), chain(project, 12)
+    type(item).objects.filter(pk=item.pk).update(parent=line[0])
+    above = None
+    for i in range(12):
+        above = Feature.objects.create(project=project, slug=f"f{i}", name=f"F{i}", parent=above)
+    FeatureChange.objects.create(issue=item, feature=above)
+    both = client_of(member(workspace, "both", [project, other_project]))
+    assert len(get(both, workspace, item=key(item)).json()["stopped"]) == 2
+    one = client_of(member(workspace, "one", [other_project]))
+    assert get(one, workspace, item=key(item)).json()["stopped"] == []
+
+
 def test_a_limited_guest_gets_nothing_of_other_peoples_items(client_of, workspace, project, full):
     project.guest_view_all_features = False
     project.save()
