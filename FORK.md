@@ -252,6 +252,7 @@ before is ignored on its own; the step's other lines still count.
   top-level keys overridden by the JSON file at `SQUADRON_STEP_EFFECTS`. A step whose actor is in
   `people` gets the `person` lines under its own (a line of its own wins). `people` is empty by
   default, so the defaults do nothing until configured. A bad override file is logged and ignored.
+  The same file names the owner and Tower accounts (Knowledge, Identities).
 - Web: on the current step, buttons replace Finish / Failed (Skip stays; Retry stays on a failed
   step); a `note` button opens the note form. After a press, an add, a delete, a reorder, or an
   edit that ends the step (a finish, failure or skip, or a detail that makes it a decided wait) the
@@ -607,7 +608,7 @@ Known limits:
 ## Knowledge
 
 Docs of short entries, each doc anchored to the one thing it governs (`plane/ext/knowledge/`). This
-part stores them and reads them; nothing writes them over the API yet.
+part stores them, reads them, and changes them by revision, the only way they change.
 
 **Docs** (`Doc`). The kinds, and what each is anchored to: `charter` (the workspace), `product` (a
 project), `project_profile` (a project or a project group), `repo_profile` (a repo or a repo group),
@@ -626,8 +627,8 @@ overridden; `overrides` names the charter rule an entry overrides.
 **What they hang on.** `Repo` (per workspace, serving any number of its projects, and the same thing
 as the `repo:<name>` label there), `Group` (repos or projects sharing one profile; a repo or project
 is in one at most), `Feature` (a tree per project, with the repos or folders that implement it) and
-`FeatureChange` (the features a work item changes). Deleted names stay reserved. `Revision`,
-`Citation` and `LevelsPolicy` have tables, and no API yet.
+`FeatureChange` (the features a work item changes). Deleted names stay reserved. Nothing creates a
+group over the API yet. `Citation` and `LevelsPolicy` have tables, and no API yet.
 
 **Addresses** (`addresses.py`, the one parser):
 
@@ -669,6 +670,73 @@ The two lists are paginated, 100 at most. A bad address or question answers 400 
 A doc the caller may not read answers the same 404 as one that doesn't exist. Addresses, projects,
 repos and work items the caller can't see are left out of what they can. Archiving a work item
 or a project keeps its docs readable to the same people, so old citations still resolve.
+
+**Revisions** (`revisions.py`, `operations.py`), under `knowledge/revisions/` on the same two roots.
+`POST` proposes a change to one doc:
+
+```json
+{
+  "address": "repo:api/profile",
+  "reason": "Why it should change",
+  "operations": [
+    { "op": "repo", "kind": "code", "github": "acme/api", "default_branch": "main", "add_projects": ["KEY"] },
+    { "op": "add", "kind": "fact", "section": "Deploy", "body": "Ships by tag." }
+  ],
+  "cause": { "comment": "<comment id>", "quote": "the words it came from" }
+}
+```
+
+| Operation   | Takes                                                                                          |
+| ----------- | ---------------------------------------------------------------------------------------------- |
+| `add`       | `kind`, `section`, `body`, and the entry fields below                                          |
+| `edit`      | `key`, and any of the entry fields; only a `text` entry's `body`                               |
+| `supersede` | `keys` (one or more), `body`; what isn't given is kept from the first one                      |
+| `retire`    | `key`                                                                                          |
+| `doc`       | `summary`, `status`, `budget`; `anchor` on a new reference, such as `{"project": "KEY"}`       |
+| `repo`      | `kind`, `github`, `default_branch`, `owner_merges`, `group`, `add_projects`, `remove_projects` |
+| `feature`   | `name`, `status`, `parent` (a slug), `add_repos`, `remove_repos` (`{"repo", "folder"}`)        |
+| `changes`   | on a spec's address: `add`, `remove`, the features its item changes                            |
+
+The entry fields are `section`, `reason`, `floor`, `overrides` (an address), `watches` (replaces them),
+`from_source`, and a source's `target`, `readable`, `required` and `public_docs`. The doc, Repo record
+or feature at the address is created when it isn't there. Proposing takes a member or admin of a
+project, guests aside, and only what the caller can read can be named.
+
+A proposal is applied and rolled back, so one that can't apply answers 400 with the reason. Each
+operation keeps `before`, what it changes as it stood. The answer's `status` is `applied`, or
+`proposed` with `waits_on: "owner"`. `POST <id>/decide/` takes `{"decision": "accept"}` or
+`{"decision": "reject", "note": ...}`, from an owner account only. When what a revision changes has
+changed since, accepting answers 409 and it stays proposed.
+
+A `challenge` marks a revision as one to a rule: `{"rule": <address>, "why", "alternative",
+"improves"}`, all needed.
+
+`GET` lists the revisions the caller can read, newest first: `address` (a doc's or an entry's
+history), `since` and `until` (proposed or decided in that window), `status`, `challenge=true|false`.
+`GET <id>/` reads one. A revision goes to those who read its doc, or the target it would create one for.
+
+**Identities** (`identities.py`). The `SQUADRON_STEP_EFFECTS` file names the owner and Tower accounts:
+`{"owners": [<user id>, ...], "tower": <user id>}`. Everyone else is an agent, workspace admins too.
+When the file is missing or bad, names no owner, or names one account as an owner and as `tower` or
+in `roles`, nobody counts as the owner: every revision stays proposed and deciding answers 503.
+
+**The owner's word** (`causes.py`) applies at once: an owner account's own proposal, or one whose
+`cause` is a comment or step note (`{"step": <step id>, "quote"}`) an owner wrote.
+
+- A comment is the owner's when its `actor` is an owner and nobody else edited it last. `created_by`
+  doesn't count, since v1 takes it from the request. A step note is its owner's when the activity
+  row that wrote it is. What a wait step wrote is nobody's word; a wait's comments carry
+  `external_source: "squadron:wait"`.
+- From anyone but an owner, a cause is refused unless the caller can read its item, the doc governs
+  that item, and `quote` is in the text (three words or more, or all of it; what a comment holds in a
+  blockquote isn't its writer's). A spec or design takes its causes from its item and those above it;
+  a feature, product or project profile from its project; a repo or group from the projects it served
+  before the change; the charter from anywhere. The server can't tell whether the words mean what the
+  revision says: the quote is kept on it for the history.
+
+**Feed rows.** An applied revision writes activity rows with field `knowledge`: on the item for a
+spec, else one with no item in each project the doc reaches, archived ones aside. `new_value` holds
+the revision's id and the addresses it touched, never the text.
 
 ## Images
 
@@ -729,7 +797,9 @@ API token, project), then checks cross-service flows:
 - `tests/step-blocks.test.ts`: two items waiting on each other's steps: a loop refused, the waiter
   held Blocked after its first step's effect starts it, then both run through.
 - `tests/knowledge.test.ts`: the knowledge reads with nothing stored: an empty search, a doc that
-  isn't there, a bad address. Nothing writes knowledge over the API yet; pytest covers the rest.
+  isn't there, a bad address. Then an agent's revision waits, the owner accepts it, and the entry
+  and its feed row are there. Setup names the owner in `tests/e2e/.config/step-effects.json`, which
+  the compose file mounts into the API.
 - `tests/activity-feed.test.ts`: the workspace feed: a new reader, ack then an empty wait, a step
   waking a held request, and a plain request served while more feed requests are held than there
   are workers.

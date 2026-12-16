@@ -8,7 +8,7 @@ from django.db.models import Q
 
 from plane.db.models import Issue, Project, ProjectMember
 from plane.db.models.project import ROLE
-from plane.ext.knowledge.models import ANCHORS, Doc, Entry, Feature, Group, Repo
+from plane.ext.knowledge.models import ANCHORS, Doc, Entry, Feature, Group, Repo, Revision
 
 TARGETS = ("project", "repo", "group", "feature__project", "issue__project")  # what an address is made of
 
@@ -16,13 +16,16 @@ TARGETS = ("project", "repo", "group", "feature__project", "issue__project")  # 
 class Reader:
     """One caller in one workspace, who must already be an active member of it."""
 
-    def __init__(self, user, slug):
+    def __init__(self, user, slug, writing=False):
+        """`writing` leaves out the projects where the caller is a guest."""
         self.user, self.slug = user, slug
         rows = ProjectMember.objects.filter(
             member=user, is_active=True, workspace__slug=slug, project__deleted_at__isnull=True
         ).values_list("project_id", "role", "project__guest_view_all_features")
         self.projects, self.own_items_only = [], []
         for project_id, role, guests_see_all in rows:
+            if writing and role == ROLE.GUEST.value:
+                continue
             limited = role == ROLE.GUEST.value and not guests_see_all
             (self.own_items_only if limited else self.projects).append(project_id)
 
@@ -68,6 +71,22 @@ class Reader:
     def entries(self):
         return Entry.objects.filter(doc__in=self.docs().values("pk")).select_related(
             "from_comment", "from_step", *(f"doc__{name}" for name in TARGETS)
+        )
+
+    def revisions(self):
+        """Revisions of the docs they read, and those with no doc (yet) whose target they read."""
+        return Revision.objects.filter(
+            Q(doc__in=self.docs().values("pk"))
+            | Q(doc__isnull=True)
+            & (
+                Q(workspace_wide=True)
+                | Q(issue__in=self.issues().values("pk"))
+                | Q(
+                    issue__isnull=True,
+                    pk__in=Revision.projects.through.objects.filter(project__in=self.projects).values("revision"),
+                )
+            ),
+            workspace__slug=self.slug,
         )
 
     def doc_at(self, address):

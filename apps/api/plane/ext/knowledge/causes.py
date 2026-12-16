@@ -1,0 +1,113 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""What a revision came from: the comment or step note it names, and whether the owner wrote it."""
+
+import html
+import json
+import re
+import uuid
+from dataclasses import dataclass
+
+from django.utils.html import strip_tags
+
+from plane.db.models import Issue, IssueActivity, IssueComment
+from plane.ext.effects.core import written_note
+from plane.ext.effects.plugins import WAIT_SOURCE
+from plane.ext.knowledge import identities
+from plane.ext.knowledge.operations import RevisionError
+from plane.ext.models import WorkItemStep
+
+
+MIN_WORDS = 3  # in a quote that isn't the whole text: one word is in most comments
+QUOTED = re.compile(r"<blockquote\b[^>]*>(?:(?!<blockquote\b).)*?</blockquote>", re.DOTALL | re.IGNORECASE)
+
+
+@dataclass
+class Cause:
+    issue: Issue
+    comment: IssueComment | None = None
+    step: WorkItemStep | None = None
+    quote: str = ""
+
+    @property
+    def text(self):
+        """What its writer said, without what a comment quotes of somebody else's."""
+        if not self.comment:
+            return self.step.note
+        markup, found = self.comment.comment_html, 1
+        while found:  # innermost first
+            markup, found = QUOTED.subn("", markup)
+        return html.unescape(strip_tags(markup))
+
+    def short_quote(self):
+        return len(self.quote.split()) < MIN_WORDS and _bare(self.quote) != _bare(self.text)
+
+    def holds_quote(self):
+        """Compared without spaces: markup may sit between words."""
+        wanted = _bare(self.quote)
+        return bool(wanted) and wanted in _bare(self.text)
+
+    def writer(self):
+        """The id of the account whose words these are, or None when it can't be told."""
+        return _comment_writer(self.comment) if self.comment else _note_writer(self.step)
+
+
+def _bare(text):
+    return re.sub(r"\s+", "", text).casefold()
+
+
+def _comment_writer(comment):
+    # `created_by` comes from the request body on v1, and others may edit a comment under its author's name
+    if comment.external_source == WAIT_SOURCE or comment.updated_by_id not in (None, comment.actor_id):
+        return None
+    return comment.actor_id
+
+
+def _note_writer(step):
+    """Who wrote the step's note: a step keeps only its last writer, who may have changed something else."""
+    rows = (
+        IssueActivity.objects.filter(issue_id=step.issue_id, field="step")
+        .select_related("squadron_provenance")
+        .order_by("-created_at")
+    )
+    for row in rows.iterator(chunk_size=50):
+        old, new = (json.loads(value) if value else None for value in (row.old_value, row.new_value))
+        note = written_note(old, new, str(step.pk))
+        if not note:
+            continue
+        provenance = getattr(row, "squadron_provenance", None)
+        if note != step.note or (provenance and provenance.client_agent.startswith("wait:")):
+            return None
+        return row.actor_id
+    return None
+
+
+def find(reader, data):
+    """The Cause `data` names, among the items the caller reads."""
+    if not isinstance(data, dict) or not set(data) <= {"comment", "step", "quote"}:
+        raise RevisionError('cause takes "comment" or "step", and "quote"')
+    if ("comment" in data) == ("step" in data):
+        raise RevisionError("a cause is one comment or one step")
+    quote = data.get("quote", "")
+    if not isinstance(quote, str):
+        raise RevisionError("quote must be text")
+    name = "comment" if "comment" in data else "step"
+    try:
+        pk = uuid.UUID(str(data[name]))
+    except ValueError:
+        raise RevisionError(f"{data[name]!r} is not a {name} id") from None
+    model = IssueComment if name == "comment" else WorkItemStep
+    row = model.objects.filter(pk=pk, issue__in=reader.issues()).select_related("issue").first()
+    if row is None:
+        raise RevisionError(f"no {name} {pk} that you can read")
+    cause = Cause(row.issue, quote=quote.strip(), **{name: row})
+    if not cause.text.strip():
+        raise RevisionError(f"{name} {pk} holds no words")
+    return cause
+
+
+def is_owners_word(cause):
+    writer = cause.writer()
+    return writer is not None and identities.is_owner(writer)

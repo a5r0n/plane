@@ -10,6 +10,14 @@ from plane.ext.feed import WorkspaceActivityFeedEndpoint
 from plane.ext.github.views import webhook as github_webhook
 from plane.ext.history import HistoryEndpoint
 from plane.ext.knowledge.views import DocEndpoint, EntryEndpoint, SessionDocEndpoint, SessionEntryEndpoint
+from plane.ext.knowledge.revision_views import (
+    DecideEndpoint,
+    RevisionDetailEndpoint,
+    RevisionEndpoint,
+    SessionDecideEndpoint,
+    SessionRevisionDetailEndpoint,
+    SessionRevisionEndpoint,
+)
 from plane.ext.pages import ProjectPageAPIEndpoint
 from plane.ext.properties import (
     ItemCustomFieldsEndpoint,
@@ -212,6 +220,17 @@ urlpatterns = [
     path("v1/" + KNOWLEDGE + "entries/", EntryEndpoint.as_view(), name="squadron-knowledge-entries"),
     path(KNOWLEDGE + "docs/", SessionDocEndpoint.as_view(), name="squadron-session-knowledge-docs"),
     path(KNOWLEDGE + "entries/", SessionEntryEndpoint.as_view(), name="squadron-session-knowledge-entries"),
+    *(
+        path(prefix + KNOWLEDGE + "revisions/" + tail, view.as_view(), name=f"squadron-{name}")
+        for prefix, tail, view, name in (
+            ("v1/", "", RevisionEndpoint, "knowledge-revisions"),
+            ("v1/", "<uuid:pk>/", RevisionDetailEndpoint, "knowledge-revision"),
+            ("v1/", "<uuid:pk>/decide/", DecideEndpoint, "knowledge-revision-decide"),
+            ("", "", SessionRevisionEndpoint, "session-knowledge-revisions"),
+            ("", "<uuid:pk>/", SessionRevisionDetailEndpoint, "session-knowledge-revision"),
+            ("", "<uuid:pk>/decide/", SessionDecideEndpoint, "session-knowledge-revision-decide"),
+        )
+    ),
     path("users/me/push/config/", ConfigEndpoint.as_view(http_method_names=["get"]), name="squadron-push-config"),
     path(
         "users/me/push/subscriptions/",
