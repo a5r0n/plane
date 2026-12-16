@@ -27,6 +27,24 @@ describe("knowledge reads on the v1 API", () => {
   });
 });
 
+const LEVELS = {
+  free: 0,
+  note: 0,
+  tighten: 0,
+  item_change: 1,
+  planned: 1,
+  challenge: 1,
+  charter: 2,
+  override: 2,
+  rule: 2,
+  unconfirmed: 2,
+  confirmed: 2,
+  feature_status: 2,
+  retire: 2,
+  record: 2,
+  policy: 2,
+};
+
 type Revision = { id: string; status: string; waits_on: string | null };
 
 describe("a knowledge revision", () => {
@@ -71,5 +89,27 @@ describe("a knowledge revision", () => {
       });
     await expect(propose("Always deploy on Friday")).rejects.toThrow(/400 .*doesn't hold those words/);
     expect(await propose("Never deploy on a Friday.")).toMatchObject({ status: "applied", waits_on: null });
+  });
+
+  it("applies an agent's fact at once, and holds its change to the levels policy", async () => {
+    const propose = (address: string, operation: object) =>
+      agent.call<Revision>("POST", revisions, { address, reason: "It's so.", operations: [operation] });
+    const fact = { op: "add", kind: "fact", section: "Labels and states", body: "Five states." };
+    expect(await propose("project:E2E/profile", fact)).toMatchObject({ status: "applied", level: 0 });
+
+    const rule = (id: string, more = {}) => ({ id, text: id, enforced_by: "agent", ...more });
+    const policy = {
+      merge: ["production", "safety_checks", "not_approved", "owner_merges"].map((id) => rule(id)),
+      l0: { repos: ["docs"], paths: ["docs/"], max_lines: 99, rules: [] },
+      reviewers: [],
+      knowledge: Object.entries(LEVELS).map(([id, level]) => rule(id, { level })),
+    };
+    const proposed = await propose("levels", { op: "levels", policy });
+    expect(proposed).toMatchObject({ status: "proposed", waits_on: "owner" });
+    const decide = `${revisions}${proposed.id}/decide/`;
+    await expect(agent.call("POST", decide, { decision: "accept" })).rejects.toThrow(/403 /);
+    await expect(agent.call("GET", "knowledge/levels/")).rejects.toThrow(/404 /);
+    expect(await api.call<Revision>("POST", decide, { decision: "accept" })).toMatchObject({ status: "applied" });
+    expect(await agent.call("GET", "knowledge/levels/")).toMatchObject({ policy });
   });
 });

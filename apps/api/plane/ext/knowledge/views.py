@@ -12,7 +12,8 @@ from plane.api.views.base import BaseAPIView
 from plane.app.permissions import WorkspaceEntityPermission
 from plane.ext.knowledge.access import Reader
 from plane.ext.knowledge.addresses import AddressError, covering, parse
-from plane.ext.knowledge.models import Doc, Entry, EntryWatch, FeatureRepo
+from plane.ext.knowledge.models import Doc, Entry, EntryWatch, FeatureRepo, LevelsPolicy
+from plane.ext.knowledge.policy import PolicyError, check
 from plane.ext.session import Session
 
 ENTRY_QUERIES = ("address", "search", "watches")
@@ -153,6 +154,8 @@ class KnowledgeBase(BaseAPIView):
         address = parse(self.request.query_params["address"])
         if address.form == "file":
             raise AddressError(f"{str(address)!r} is a file: read it in the repo")
+        if address.form == "levels":
+            raise AddressError("'levels' is the levels policy: read it from levels/")
         if entry and not address.key:
             raise AddressError(f"{str(address)!r} is a doc: name one entry, such as {address.doc}#R1")
         if address.key and not entry:
@@ -223,7 +226,24 @@ class EntryEndpoint(KnowledgeBase):
         )
 
 
+class LevelsEndpoint(KnowledgeBase):
+    """GET the workspace's levels policy; 404 when there is none, 503 when it can't be trusted."""
+
+    def get(self, request, slug):
+        row = LevelsPolicy.objects.filter(workspace__slug=slug).first()
+        if row is None:
+            return _error("No levels policy is set", status.HTTP_404_NOT_FOUND)
+        try:
+            return Response({"policy": check(row.policy), "updated_at": row.updated_at})
+        except PolicyError as exc:
+            return _error(f"The levels policy can't be read: {exc}", status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
 # the web app's session twins
+
+
+class SessionLevelsEndpoint(Session, LevelsEndpoint):
+    pass
 
 
 class SessionDocEndpoint(Session, DocEndpoint):

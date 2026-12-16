@@ -628,7 +628,7 @@ overridden; `overrides` names the charter rule an entry overrides.
 as the `repo:<name>` label there), `Group` (repos or projects sharing one profile; a repo or project
 is in one at most), `Feature` (a tree per project, with the repos or folders that implement it) and
 `FeatureChange` (the features a work item changes). Deleted names stay reserved. Nothing creates a
-group over the API yet. `Citation` and `LevelsPolicy` have tables, and no API yet.
+group over the API yet. `Citation` has a table, and no API yet.
 
 **Addresses** (`addresses.py`, the one parser):
 
@@ -641,6 +641,7 @@ group over the API yet. `Citation` and `LevelsPolicy` have tables, and no API ye
 | `project:<project>/profile`, `project:<project>/product` | a project's profile or product doc        |
 | `ref:<slug>`                                             | a reference                               |
 | any of these, then `#<key>`                              | one entry                                 |
+| `levels`                                                 | the levels policy, which is not a doc     |
 | `repo:<name>:<path>`, then maybe `#<heading>`            | a file in a repo, which isn't stored here |
 
 `<project>` is the project's identifier. Addresses are case-sensitive, and in a URL `#` must be sent
@@ -654,6 +655,8 @@ web app's session):
 - `entries/?search=<text>`: active entries whose body or reason holds the text, ignoring case.
 - `entries/?watches=repo:<name>:<path>`: active entries watching the path or a folder above it.
   Repeat `watches` to ask about several paths.
+- `levels/`: the workspace's levels policy, for any of its members. 404 when there is none, 503 when
+  it can't be trusted.
 
 The two lists are paginated, 100 at most. A bad address or question answers 400 saying what's wrong.
 
@@ -696,6 +699,7 @@ or a project keeps its docs readable to the same people, so old citations still 
 | `repo`      | `kind`, `github`, `default_branch`, `owner_merges`, `group`, `add_projects`, `remove_projects` |
 | `feature`   | `name`, `status`, `parent` (a slug), `add_repos`, `remove_repos` (`{"repo", "folder"}`)        |
 | `changes`   | on a spec's address: `add`, `remove`, the features its item changes                            |
+| `levels`    | on the address `levels`: `policy`, the whole of it                                             |
 
 The entry fields are `section`, `reason`, `floor`, `overrides` (an address), `watches` (replaces them),
 `from_source`, and a source's `target`, `readable`, `required` and `public_docs`. The doc, Repo record
@@ -704,21 +708,87 @@ project, guests aside, and only what the caller can read can be named.
 
 A proposal is applied and rolled back, so one that can't apply answers 400 with the reason. Each
 operation keeps `before`, what it changes as it stood. The answer's `status` is `applied`, or
-`proposed` with `waits_on: "owner"`. `POST <id>/decide/` takes `{"decision": "accept"}` or
-`{"decision": "reject", "note": ...}`, from an owner account only. When what a revision changes has
-changed since, accepting answers 409 and it stays proposed.
+`proposed` with `waits_on`: `"review"` at level 1, else `"owner"`. `POST <id>/decide/` takes
+`{"decision": "accept"}` or `{"decision": "reject", "note": ...}`, from an owner account, or at level 1
+a reviewer account (below). When what a revision changes has changed since, accepting answers 409 and
+it stays proposed.
+
+Two more fields place a revision, both optional. `item` (`"KEY-12"`) is the open work item whose code
+causes the change and whose review decides it. For a spec or design it is the doc's own item (the
+default), one below it, or one that implements either; for any other doc, an item the doc governs.
+`plan` is where an owner approved it: `{"comment", "quote"}`, or `{"entry": <address>}`.
 
 A `challenge` marks a revision as one to a rule: `{"rule": <address>, "why", "alternative",
 "improves"}`, all needed.
 
 `GET` lists the revisions the caller can read, newest first: `address` (a doc's or an entry's
-history), `since` and `until` (proposed or decided in that window), `status`, `challenge=true|false`.
+history), `item`, `since` and `until` (proposed or decided in that window), `status`,
+`challenge=true|false`.
 `GET <id>/` reads one. A revision goes to those who read its doc, or the target it would create one for.
+
+**Levels** (`levels.py`). The server works out each revision's level from what it changes. `rules` on a
+revision names the rules it falls under, and the highest level of them holds. Code says which rules
+apply; the policy says their levels. Those below are the ones while there is no policy:
+
+| Rule             | Level | What it covers                                                                                                                       |
+| ---------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `free`           | 0     | entries and `changes` of a draft spec with no baseline whose item never started, and of a drafting design                            |
+| `note`           | 0     | adding an entry that binds nobody, or replacing an unconfirmed one; a doc's summary                                                  |
+| `tighten`        | 0     | a new must hold, done or out of scope entry in a spec                                                                                |
+| `item_change`    | 1     | with an `item`: a `note` change in a feature, product or profile doc, a feature's name, parent or repos, settling an approved design |
+| `planned`        | 1     | a binding change whose `plan` an owner approved                                                                                      |
+| `challenge`      | 1     | with an `item`: replacing the confirmed profile rule the revision challenges                                                         |
+| `charter`        | 2     | the charter's rules                                                                                                                  |
+| `override`       | 2     | an entry with `overrides`, in any doc                                                                                                |
+| `rule`           | 2     | any other binding change                                                                                                             |
+| `unconfirmed`    | 2     | changing an unconfirmed binding entry                                                                                                |
+| `confirmed`      | 2     | with no `item`: changing another entry an owner confirmed                                                                            |
+| `feature_status` | 2     | a feature's status                                                                                                                   |
+| `retire`         | 2     | retiring or merging entries, retiring a doc, replacing a binding entry with one that isn't                                           |
+| `record`         | 2     | a Repo record, a doc's status or budget, a feature with no `item`, removing from `changes`, and whatever no other rule names         |
+| `policy`         | 2     | the policy                                                                                                                           |
+
+An entry binds unless its kind is behaviour, fact, question, incident, text or source, and any entry
+binds in a section of rules (`BINDING_SECTIONS`). An agent that replaces a fact says where the new one
+is from, in `from_source` or a `cause`.
+
+- **Level 0** applies at once. `decided_by` stays null.
+- **Level 1** waits for a reviewer account the policy names, never the one that proposed it. The level
+  is worked out again at accept: when it rose, the reviewer gets 403 and the revision waits on the
+  owner. When GitHub reports a linked PR of its `item` merged into the repo's default branch, it
+  applies by itself if the item has steps and none of them, skipped ones aside, is a reviewer's. Not
+  under `planned` or `challenge`: those rest on what the proposer claims, so they stay for a reviewer
+  or an owner, as does one that can't apply.
+- **Level 2** waits for the owner.
+
+**An approved plan** (`approvals.py`) is the item's newest comment starting `plan —`, with an owner
+finishing a step titled `Approve plan` after the comment was last edited. An entry is an active rule,
+decision or must hold of an approved design. Either may be on the item, one above it, or an idea one of
+them implements. The server can't tell whether the plan means the change: that's the reviewer's.
+
+**The levels policy** (`policy.py`, one `LevelsPolicy` per workspace) is data:
+
+```json
+{
+  "merge": [{ "id": "production", "text": "...", "enforced_by": "agent" }],
+  "l0": { "repos": ["docs"], "paths": ["docs/", "*.md"], "max_lines": 99, "rules": [] },
+  "reviewers": ["<user id>"],
+  "knowledge": [{ "id": "charter", "text": "...", "enforced_by": "code", "level": 2 }]
+}
+```
+
+`merge` holds the reasons a merge is the owner's (all of `MERGE`), `l0` what may merge with no review,
+and `knowledge` every rule of the table with its level. Nothing here applies `merge` or `l0`: they are
+for whoever merges. `enforced_by` says whether code or an agent's judgment applies a rule. `override`
+and `policy` can't be below 2. A policy changes only by an owner account's own proposal or accept;
+quoting the owner isn't enough for it. With no policy, or one that fails its check, only level 0 and
+the owner's word apply: any other level is null and waits on the owner, and nobody is a reviewer.
 
 **Identities** (`identities.py`). The `SQUADRON_STEP_EFFECTS` file names the owner and Tower accounts:
 `{"owners": [<user id>, ...], "tower": <user id>}`. Everyone else is an agent, workspace admins too.
 When the file is missing or bad, names no owner, or names one account as an owner and as `tower` or
-in `roles`, nobody counts as the owner: every revision stays proposed and deciding answers 503.
+in `roles`, nobody counts as the owner: every revision stays proposed, level 0 included, and deciding
+answers 503.
 
 **The owner's word** (`causes.py`) applies at once: an owner account's own proposal, or one whose
 `cause` is a comment or step note (`{"step": <step id>, "quote"}`) an owner wrote.

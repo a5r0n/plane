@@ -5,23 +5,35 @@
 """Propose, accept and reject revisions: the only way knowledge changes. See FORK.md, Knowledge."""
 
 import json
+import logging
+import re
 
 from django.db import transaction
 from django.utils import timezone
 
-from plane.db.models import IssueActivity, Project
-from plane.ext.knowledge import causes, identities, operations
-from plane.ext.knowledge.addresses import parse
+from plane.db.models import Issue, IssueActivity, Project
+from plane.ext.knowledge import approvals, causes, identities, levels, operations
+from plane.ext.knowledge.access import Reader
+from plane.ext.knowledge.addresses import AddressError, parse
 from plane.ext.knowledge.models import Entry, Revision
 from plane.ext.knowledge.operations import RevisionError
+from plane.ext.models import ActivityProvenance, WorkItemStep
 from plane.ext.provenance import from_request, record_provenance
+from plane.utils.exception_logger import log_exception
 
-FIELDS = ("address", "reason", "operations", "cause", "challenge")
+log = logging.getLogger("plane.ext.knowledge")
+
+FIELDS = ("address", "reason", "operations", "cause", "challenge", "item", "plan")
 CHALLENGE = ("rule", "why", "alternative", "improves")
+JUDGED = {"planned", "challenge"}  # level 1 only if the proposer's claim is true, so somebody judges it
 
 
 class Conflict(Exception):
     """What the revision changes is no longer as it was."""
+
+
+class Denied(Exception):
+    """This account may not decide this revision."""
 
 
 def doc_address(text):
@@ -49,9 +61,28 @@ def read_challenge(reader, data):
     return rule, {name: data[name].strip() for name in CHALLENGE[1:]}
 
 
+def find_item(reader, text):
+    found = re.fullmatch(r"(.+)-([1-9][0-9]{0,8})", text) if isinstance(text, str) else None
+    where = {"project__identifier": found[1], "sequence_id": int(found[2])} if found else None
+    item = where and reader.issues().filter(**where).select_related("state", "project").first()
+    if not item:
+        raise RevisionError(f"no item {text!r} that you can read")
+    return item
+
+
+def read_item(reader, text):
+    """The work item whose review decides the revision, or None when none is named."""
+    if text is None:
+        return None
+    item = find_item(reader, text)
+    if item.state and item.state.group in ("completed", "cancelled"):
+        raise RevisionError(f"{text} is closed, so no review is left to decide this")
+    return item
+
+
 def propose(request, reader, writer, workspace, body):
-    """Store a revision, applied when it is the owner's word. `reader` is what the caller reads, `writer`
-    what they may change."""
+    """Store a revision, applied when it is the owner's word or at L0. `reader` is what the caller reads,
+    `writer` what they may change."""
     if not isinstance(body, dict):
         raise RevisionError("send an object")
     unknown = sorted(set(body) - set(FIELDS))
@@ -64,18 +95,33 @@ def propose(request, reader, writer, workspace, body):
     address = doc_address(body.get("address"))
     rule, challenge = read_challenge(reader, body.get("challenge"))
     cause = causes.find(reader, body["cause"]) if body.get("cause") is not None else None
-    by_owner = identities.is_owner(request.user.id)
-    decider = request.user.id if by_owner else None
+    named, plan = read_item(reader, body.get("item")), body.get("plan")
+    decider = request.user.id if identities.is_owner(request.user.id) else None
 
     with transaction.atomic():
         operations.lock(workspace.pk, address.doc)
         edit = operations.Edit(workspace.pk, address, writer, request.user.id, cause)
-        doc = edit.doc
+        item = named or edit.issue
+        if plan is not None:
+            if item is None:
+                raise RevisionError("a plan goes with the item it plans: name the item")
+            approvals.check(reader, item, plan)
+        # both as they were before the edit, which may change them
+        doc, free, policy = edit.doc, levels.is_free(edit), levels.load(workspace.pk)
         trial = transaction.savepoint()
         done = edit.run(body.get("operations"))
-        if cause and not by_owner:
-            _came_from(cause, edit)
-            if causes.is_owners_word(cause):
+        if named:
+            _is_about(named, edit)
+        judge = levels.Judge(edit, free, item, plan is not None, rule)
+        rules = judge.rules(done)
+        level = levels.level(rules, policy)
+        if decider is None:
+            if cause:
+                _came_from(cause, edit)
+            elif judge.unproven:
+                raise RevisionError("a new fact needs its evidence: say where it's from, in from_source or a cause")
+            # quoting the owner isn't enough to change what agents are held to
+            if cause and address.form != "levels" and causes.is_owners_word(cause):
                 decider = cause.writer()
         reached = edit.reached_before | edit.reach()
         revision = Revision(
@@ -89,23 +135,37 @@ def propose(request, reader, writer, workspace, body):
             cause_comment=cause.comment if cause else None,
             cause_step=cause.step if cause else None,
             quote=cause.quote if cause else "",
+            level=level,
+            rules=rules,
+            item=item,
+            plan=plan,
             **_proposer(request),
         )
-        if decider is None:
+        applies = decider is not None or (level == 0 and identities.readable())
+        if applies:
+            transaction.savepoint_commit(trial)
+            _applied(revision, edit, done, decider)
+        else:
             transaction.savepoint_rollback(trial)
             for op in done:
                 op["result"].pop("touches", None)
                 if op["op"] in ("edit", "supersede", "retire"):
                     op["result"]["touches"] = list(op["result"]["before"])
             revision.doc, revision.operations = doc, done
-        else:
-            transaction.savepoint_commit(trial)
-            _applied(revision, edit, done, decider)
         revision.save(created_by_id=request.user.id)
         revision.projects.set(reached)
-        if decider is not None:
-            write_rows(request, revision, edit, reached)
+        if applies:
+            write_rows(revision, edit, reached, request.user.id, request)
     return revision
+
+
+def _is_about(item, edit):
+    """Refuse an item the doc says nothing about: its review would judge what it never touched."""
+    # a spec or design is its own item's, or that of an item below it or building it
+    about = edit.governs(item) if edit.issue is None else edit.issue.pk in approvals.lineage(item)
+    if not about:
+        name = f"{item.project.identifier}-{item.sequence_id}"
+        raise RevisionError(f"{edit.address.doc} doesn't govern {name}, so its review can't decide this")
 
 
 def _came_from(cause, edit):
@@ -145,27 +205,92 @@ def _pending(pk):
     return revision
 
 
-def accept(request, writer, pk):
+def accept(request, writer, pk, as_owner):
     """Apply a proposed revision as it was proposed, or raise and leave it proposed."""
     with transaction.atomic():
         revision = _pending(pk)
-        address = parse(revision.address)
-        operations.lock(revision.workspace_id, address.doc)
-        asked = [{key: value for key, value in op.items() if key != "result"} for op in revision.operations]
-        try:
-            edit = operations.Edit(revision.workspace_id, address, writer, revision.created_by_id, _cause_of(revision))
-            done = edit.run(asked)
-        except RevisionError as exc:
-            raise Conflict(f"this can't be applied as it was proposed: {exc}") from None
-        shown = [op["result"]["before"] for op in revision.operations]
-        if [op["result"]["before"] for op in done] != shown:
-            raise Conflict("what this revision changes has changed since it was proposed: propose it again")
-        _applied(revision, edit, done, request.user.id)
-        reached = edit.reached_before | edit.reach()
-        revision.save()
-        revision.projects.set(reached)
-        write_rows(request, revision, edit, reached)
+        if not as_owner:
+            _reviewable(revision, request.user.id)
+        applied = _apply(revision, writer, request.user.id, as_owner, request.user.id, request)
+    if not applied:
+        raise Denied("this now needs the owner: what it changes has changed level since it was proposed")
     return revision
+
+
+def _apply(revision, writer, decider, as_owner, actor_id, request=None):
+    """Apply a locked revision. False, with its new level kept, when only the owner may now."""
+    address = parse(revision.address)
+    operations.lock(revision.workspace_id, address.doc)
+    asked = [{key: value for key, value in op.items() if key != "result"} for op in revision.operations]
+    trial = transaction.savepoint()
+    try:
+        edit = operations.Edit(revision.workspace_id, address, writer, revision.created_by_id, _cause_of(revision))
+        free, policy = levels.is_free(edit), levels.load(revision.workspace_id)
+        done = edit.run(asked)
+    except RevisionError as exc:
+        raise Conflict(f"this can't be applied as it was proposed: {exc}") from None
+    shown = [op["result"]["before"] for op in revision.operations]
+    if [op["result"]["before"] for op in done] != shown:
+        raise Conflict("what this revision changes has changed since it was proposed: propose it again")
+    if not as_owner:
+        judge = levels.Judge(edit, free, revision.item, _still_planned(revision), revision.challenged)
+        rules = judge.rules(done)
+        level = levels.level(rules, policy)
+        if level not in (0, 1):
+            transaction.savepoint_rollback(trial)
+            revision.rules, revision.level = rules, level
+            revision.save()
+            return False
+    transaction.savepoint_commit(trial)
+    _applied(revision, edit, done, decider)
+    reached = edit.reached_before | edit.reach()
+    revision.save()
+    revision.projects.set(reached)
+    write_rows(revision, edit, reached, actor_id, request)
+    return True
+
+
+def _reviewable(revision, user_id):
+    if revision.level != 1:
+        raise Denied("only an owner account decides this revision: a reviewer decides level 1")
+    if revision.created_by_id == user_id:
+        raise Denied("a reviewer can't decide a revision it proposed")
+
+
+def _still_planned(revision):
+    if revision.plan is None or revision.item is None:
+        return False
+    try:
+        approvals.check(Reader(revision.created_by, revision.workspace.slug), revision.item, revision.plan)
+    except (RevisionError, AddressError):
+        return False
+    return True
+
+
+def apply_with_merge(issue_id, actor_id):
+    """Apply the L1 revisions of an item whose PR merged with no review: its path names no reviewer.
+    Those that rest on the proposer's claim stay for a reviewer or an owner."""
+    if not identities.readable():
+        return
+    item = Issue.all_objects.filter(pk=issue_id).first()
+    reviewers = levels.reviewers(levels.load(item.workspace_id)) if item else set()
+    steps = list(WorkItemStep.objects.filter(issue_id=issue_id).values_list("actor_id", "status"))
+    reviewed = any(str(actor) in reviewers and status != "skipped" for actor, status in steps)
+    if not reviewers or not steps or reviewed:  # with no path or no reviewers, nobody can tell
+        return
+    waiting = Revision.objects.filter(item_id=issue_id, status=Revision.Status.PROPOSED, level=1)
+    for pk in list(waiting.values_list("pk", flat=True)):
+        try:
+            with transaction.atomic():
+                revision = _pending(pk)
+                if JUDGED & set(revision.rules):
+                    continue
+                writer = Reader(revision.created_by, revision.workspace.slug, writing=True)
+                _apply(revision, writer, None, False, actor_id)
+        except Conflict as exc:
+            log.warning("revision %s not applied with the merge: %s", pk, exc)
+        except Exception as exc:  # one bad revision must not hold back the others, or the merge's own row
+            log_exception(exc)
 
 
 def _cause_of(revision):
@@ -175,18 +300,20 @@ def _cause_of(revision):
     return causes.Cause((comment or step).issue, comment=comment, step=step, quote=revision.quote)
 
 
-def reject(request, pk, note):
+def reject(request, pk, note, as_owner):
     if not isinstance(note, str) or not note.strip():
         raise RevisionError("a rejection needs a note")
     with transaction.atomic():
         revision = _pending(pk)
+        if not as_owner:
+            _reviewable(revision, request.user.id)
         revision.status, revision.note = Revision.Status.REJECTED, note.strip()
         revision.decided_by_id, revision.decided_at = request.user.id, timezone.now()
         revision.save()
     return revision
 
 
-def write_rows(request, revision, edit, reached):
+def write_rows(revision, edit, reached, actor_id, request=None):
     """The feed's `knowledge` rows: on its item for a spec, else one with no item per project reached."""
     doc = revision.address
     keys = dict.fromkeys(key for op in revision.operations for key in op["result"].get("touches", ()))
@@ -202,7 +329,7 @@ def write_rows(request, revision, edit, reached):
             workspace_id=revision.workspace_id,
             project_id=project_id,
             issue_id=issue_id,
-            actor_id=request.user.id,
+            actor_id=actor_id,
             verb="updated",
             field="knowledge",
             new_value=value,
@@ -213,3 +340,8 @@ def write_rows(request, revision, edit, reached):
         for project_id, issue_id in places
     ]
     record_provenance(rows, request)
+    if request is None:
+        api = ActivityProvenance.Channel.API
+        ActivityProvenance.objects.bulk_create(
+            ActivityProvenance(activity=row, channel=api, client_agent="knowledge:merge") for row in rows
+        )

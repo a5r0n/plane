@@ -13,7 +13,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from plane.db.models import APIToken, IssueActivity, IssueComment, Project, ProjectMember, User, WorkspaceMember
+from plane.db.models import APIToken, IssueActivity, IssueComment, Project, ProjectMember, State, User, WorkspaceMember
 from plane.ext.knowledge import identities
 from plane.ext.knowledge.models import (
     Doc,
@@ -280,7 +280,7 @@ def test_a_revision_links_the_features_an_item_changes(team, project, normal):
     FeatureChange.objects.create(issue=normal, feature=Feature.objects.get(slug="paths"))
     address = f"EP-{normal.sequence_id}/spec"
     op = {"op": "changes", "add": ["feature:EP/steps"], "remove": ["feature:EP/paths"]}
-    data = team.owner.accept(ok(team.agent.propose(address, op))["id"])
+    data = ok(team.agent.propose(address, op), "applied")
     assert FeatureChange.objects.get().feature.slug == "steps"
     assert data["operations"][0]["before"] == {"changes": ["feature:EP/paths"]}
     assert not Doc.objects.exists()
@@ -290,7 +290,7 @@ def test_a_revision_links_the_features_an_item_changes(team, project, normal):
 def test_a_revision_creates_an_anchored_reference(team, project):
     op = {"op": "doc", "summary": "Words we use.", "anchor": {"project": "EP"}}
     entry = {"op": "add", "kind": "text", "section": "Content", "body": "x" * 900}
-    team.owner.accept(ok(team.agent.propose("ref:terms", op, entry))["id"])
+    ok(team.agent.propose("ref:terms", op, entry), "applied")
     doc = Doc.objects.get()
     assert (doc.project, doc.summary, doc.status) == (project, "Words we use.", "active")
     refused(team.agent.propose("ref:terms", {"op": "doc", "anchor": {"project": "OT"}}), "only a new reference")
@@ -372,6 +372,8 @@ def test_a_revision_is_read_by_those_who_read_its_target(team, workspace, projec
     Project.objects.filter(pk=project.pk).update(guest_view_all_features=False)
     repo = {"op": "repo", "kind": "system", "add_projects": ["EP"]}
     goal = {"op": "add", "kind": "goal", "section": "Goal", "body": "Ship."}
+    normal.state = State.objects.create(name="Doing", project=project, workspace=workspace, group="started")
+    normal.save()  # its spec is no longer free to change
     made = {
         "charter": ok(team.agent.propose("charter", ADD))["id"],
         "repo": ok(team.agent.propose("repo:api/profile", repo))["id"],
@@ -576,9 +578,9 @@ def test_a_comment_given_to_the_owner_or_edited_by_an_agent_waits(team, workspac
 def path(team, normal):
     """Steps on `normal`, changed over v1 or the web app's route as any client would."""
 
-    def step(actor, **fields):
+    def step(actor, title="Ask", **fields):
         return WorkItemStep.objects.create(
-            issue=normal, project=normal.project, workspace=normal.workspace, title="Ask", actor=actor.user, **fields
+            issue=normal, project=normal.project, workspace=normal.workspace, title=title, actor=actor.user, **fields
         )
 
     def change(caller, step, **fields):
