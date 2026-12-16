@@ -25,6 +25,7 @@ log = logging.getLogger("plane.ext.knowledge")
 
 FIELDS = ("address", "reason", "operations", "cause", "challenge", "item", "plan")
 CHALLENGE = ("rule", "why", "alternative", "improves")
+JUDGED = {"planned", "challenge"}  # level 1 only if the proposer's claim is true, so somebody judges it
 
 
 class Conflict(Exception):
@@ -160,8 +161,9 @@ def propose(request, reader, writer, workspace, body):
 
 def _is_about(item, edit):
     """Refuse an item the doc says nothing about: its review would judge what it never touched."""
-    same = edit.issue is not None and edit.issue.project_id == item.project_id
-    if not same and not edit.governs(item):
+    # a spec or design is its own item's, or that of an item below it or building it
+    about = edit.governs(item) if edit.issue is None else edit.issue.pk in approvals.lineage(item)
+    if not about:
         name = f"{item.project.identifier}-{item.sequence_id}"
         raise RevisionError(f"{edit.address.doc} doesn't govern {name}, so its review can't decide this")
 
@@ -266,7 +268,8 @@ def _still_planned(revision):
 
 
 def apply_with_merge(issue_id, actor_id):
-    """Apply the L1 revisions of an item whose PR merged with no review: its path names no reviewer."""
+    """Apply the L1 revisions of an item whose PR merged with no review: its path names no reviewer.
+    Those that rest on the proposer's claim stay for a reviewer or an owner."""
     if not identities.readable():
         return
     item = Issue.all_objects.filter(pk=issue_id).first()
@@ -280,6 +283,8 @@ def apply_with_merge(issue_id, actor_id):
         try:
             with transaction.atomic():
                 revision = _pending(pk)
+                if JUDGED & set(revision.rules):
+                    continue
                 writer = Reader(revision.created_by, revision.workspace.slug, writing=True)
                 _apply(revision, writer, None, False, actor_id)
         except Conflict as exc:

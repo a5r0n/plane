@@ -217,6 +217,7 @@ def test_merged_row_on_the_linked_item(env, linked, scheduled):
     assert (row.verb, row.old_value, row.actor_id, row.attachments) == ("merged", "d-1", None, [])
     assert value["pr"] == URL and value["head_sha"] == SHA and value["login"] == "octo"
     assert value["merge_sha"] == "m" * 40
+    assert (value["base"], value["default_branch"]) == ("main", "main")
     assert row.comment == "PR merged"
     provenance = ActivityProvenance.objects.get(activity=row)
     assert (provenance.channel, provenance.client_agent) == ("api", "squadronapp")

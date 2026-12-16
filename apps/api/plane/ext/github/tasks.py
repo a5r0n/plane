@@ -102,7 +102,9 @@ def handle(repo, project_id, entry):
     if not _write_once(project_id, issue_id, delivery, fact, value):
         return
     if fact["verb"] == "merged":
-        revisions.apply_with_merge(issue_id, config.actor())
+        base, default = fact["data"].get("base"), fact["data"].get("default_branch")
+        if base and base == default:  # a PR stacked on another branch hasn't landed yet
+            revisions.apply_with_merge(issue_id, config.actor())
     elif fact["verb"] == "checks":
         _schedule_ci(project_id, issue_id, url, fact["sha"], ci.SETTLE)
     elif fact["verb"] == "draft" and not fact["data"]["draft"] and fact["sha"]:

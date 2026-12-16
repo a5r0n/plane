@@ -653,10 +653,11 @@ def test_without_a_policy_only_level_0_and_the_owner_apply(team, world, say, sta
 # with the merge
 
 
-def merge(issue):
+def merge(issue, base="main"):
     """GitHub says the PR the item links merged."""
     IssueLink.objects.get_or_create(issue=issue, project=issue.project, url="https://github.com/acme/api/pull/7")
-    fact = {"verb": "merged", "line": "PR merged", "pr": 7, "sha": "a" * 40, "data": {}}
+    fact = {"verb": "merged", "line": "PR merged", "pr": 7, "sha": "a" * 40, "data": {"base": base}}
+    fact["data"]["default_branch"] = "main"
     entry = {"delivery": f"d-{IssueActivity.objects.count()}", "name": "acme/api", "fact": fact, "received": 0}
     tasks.handle("acme/api", str(issue.project_id), entry)
 
@@ -673,6 +674,8 @@ def test_an_item_with_no_review_applies_its_level_1_with_the_merge(team, world, 
     merge(world.issue)
     assert Revision.objects.get(pk=fact).status == "proposed"
     WorkItemStep.objects.filter(pk=review.pk).update(status="skipped")
+    merge(world.issue, base="squad/first")  # stacked: its code isn't on the default branch
+    assert Revision.objects.get(pk=fact).status == "proposed"
     config = team.path.read_text()
     team.path.unlink()  # nobody can say who the owner is
     merge(world.issue)
@@ -696,3 +699,43 @@ def test_a_stale_revision_stays_behind_at_the_merge(team, world, path):  # noqa:
     old.save()
     merge(world.issue)
     assert [Revision.objects.get(pk=pk).status for pk in (stale, good)] == ["proposed", "applied"]
+
+
+def test_a_claim_nobody_judged_stays_behind_at_the_merge(team, world, say, path):  # noqa: F811
+    world.entry("project_profile")
+    plan = approved_plan(team, world, say, path)  # its path has no reviewer
+    claims = {**RULE, "body": "Anything goes."}
+    swap = {"op": "supersede", "keys": ["R1"], "body": "Sometimes."}
+    challenge = {"rule": f"{PROFILE}#R1", **WHY}
+    waiting = [
+        lands(team.agent.propose(PROFILE, claims, item=world.item, plan=plan), 1, "planned")["id"],
+        lands(team.agent.propose(PROFILE, FACT, claims, item=world.item, plan=plan), 1, "note", "item_change",
+              "planned")["id"],
+        lands(team.agent.propose(PROFILE, swap, item=world.item, challenge=challenge), 1, "challenge")["id"],
+    ]  # fmt: skip
+    fact = lands(team.agent.propose(PROFILE, FACT, item=world.item), 1, "note", "item_change")["id"]
+    merge(world.issue)
+    assert Revision.objects.get(pk=fact).status == "applied"
+    assert {Revision.objects.get(pk=pk).status for pk in waiting} == {"proposed"}
+    team.wingman.accept(waiting[0])
+
+
+def test_only_an_item_under_a_spec_or_design_decides_it(team, world, project, say, path):  # noqa: F811
+    spec, design = f"{world.item}/spec", f"{world.item}/design"
+    goal = {"op": "add", "kind": "goal", "section": "Goal", "body": "Ship."}
+    settle = {"op": "doc", "status": "settled"}
+    above = make_issue(project, "Above")
+    world.issue.parent = above
+    world.issue.save()
+    plan = approved_plan(team, world, say, path)
+    for other in (make_issue(project, "Unrelated"), above):
+        name = f"EP-{other.sequence_id}"
+        refused(team.agent.propose(spec, goal, item=name), f"doesn't govern {name}")
+        refused(team.agent.propose(design, settle, item=name), f"doesn't govern {name}")
+    below, builder = make_issue(project, "Below", parent=world.issue), make_issue(project, "Builder")
+    IssueRelation.objects.create(
+        issue=world.issue, related_issue=builder, relation_type="implemented_by", project=project
+    )
+    for other in (world.issue, below, builder):
+        lands(team.agent.propose(design, settle, item=f"EP-{other.sequence_id}"), 1, "note", "item_change")
+    lands(team.agent.propose(spec, goal, item=f"EP-{below.sequence_id}", plan=plan), 1, "planned")

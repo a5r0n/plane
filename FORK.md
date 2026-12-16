@@ -714,8 +714,9 @@ a reviewer account (below). When what a revision changes has changed since, acce
 it stays proposed.
 
 Two more fields place a revision, both optional. `item` (`"KEY-12"`) is the open work item whose code
-causes the change and whose review decides it; a spec or design has its own. `plan` is where an owner
-approved it: `{"comment", "quote"}`, or `{"entry": <address>}`.
+causes the change and whose review decides it. For a spec or design it is the doc's own item (the
+default), one below it, or one that implements either; for any other doc, an item the doc governs.
+`plan` is where an owner approved it: `{"comment", "quote"}`, or `{"entry": <address>}`.
 
 A `challenge` marks a revision as one to a rule: `{"rule": <address>, "why", "alternative",
 "improves"}`, all needed.
@@ -754,8 +755,10 @@ is from, in `from_source` or a `cause`.
 - **Level 0** applies at once. `decided_by` stays null.
 - **Level 1** waits for a reviewer account the policy names, never the one that proposed it. The level
   is worked out again at accept: when it rose, the reviewer gets 403 and the revision waits on the
-  owner. When GitHub reports a linked PR of its `item` merged, it applies by itself if the item has
-  steps and none of them, skipped ones aside, is a reviewer's. One that can't apply stays proposed.
+  owner. When GitHub reports a linked PR of its `item` merged into the repo's default branch, it
+  applies by itself if the item has steps and none of them, skipped ones aside, is a reviewer's. Not
+  under `planned` or `challenge`: those rest on what the proposer claims, so they stay for a reviewer
+  or an owner, as does one that can't apply.
 - **Level 2** waits for the owner.
 
 **An approved plan** (`approvals.py`) is the item's newest comment starting `plan —`, with an owner

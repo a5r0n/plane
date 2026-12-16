@@ -16,13 +16,14 @@ def _fact(verb, line, pr=None, sha=None, **data):
     return {"verb": verb, "line": line, "pr": pr, "sha": sha, "data": data}
 
 
-def _pull_request(action, payload):
+def _pull_request(action, payload, repository):
     pr = payload.get("pull_request") or {}
     number, sha, draft = pr.get("number"), (pr.get("head") or {}).get("sha"), bool(pr.get("draft"))
     if action == "closed":
         if pr.get("merged"):
-            merge = pr.get("merge_commit_sha")
-            return [_fact("merged", "PR merged", number, sha, merge_sha=merge, base=(pr.get("base") or {}).get("ref"))]
+            data = {"merge_sha": pr.get("merge_commit_sha"), "base": (pr.get("base") or {}).get("ref")}
+            data["default_branch"] = repository.get("default_branch")
+            return [_fact("merged", "PR merged", number, sha, **data)]
         return [_fact("closed", "PR closed without merging", number, sha)]
     if action == "reopened":
         return [_fact("reopened", "PR reopened", number, sha, draft=draft)]
@@ -149,7 +150,7 @@ def facts(event, payload):
     action = payload.get("action")
     repository = payload.get("repository") or {}
     if event == "pull_request":
-        return _pull_request(action, payload)
+        return _pull_request(action, payload, repository)
     if event == "pull_request_review":
         return _review(action, payload)
     if event in ("issue_comment", "pull_request_review_comment"):
