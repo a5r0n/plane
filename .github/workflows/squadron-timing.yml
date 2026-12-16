@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        set: [ladder, extras, migrations]
+        set: [workers]
         n: [0, 1, 2]
     steps:
       - uses: actions/checkout@v6
@@ -55,6 +55,7 @@ jobs:
             hasher) img=img-dev; cmd='"pytest", "--junitxml=/code/result.xml"' ;;
             parallel) img=img-dev ;;
             mbefore) img=img-dev ;;
+            w*) cmd='"pytest", "-n", "'${v#w}'", "--junitxml=/code/result.xml"' ;;
           esac
           {
             echo "services:"; echo "  api-tests:"; echo "    image: $img"; echo "    command: [$cmd]"
@@ -94,6 +95,7 @@ jobs:
           exit $rc
           S
           case $SET in
+            workers) vs=(w2 w3 w4 w6) ;;
             ladder) vs=(before hasher parallel image) ;;
             extras) vs=(image jit nosync rabbit health) ;;
             migrations) vs=(mbefore mimage mjit mnosync) ;;
