@@ -611,13 +611,14 @@ part stores them and reads them; nothing writes them over the API yet.
 
 **Docs** (`Doc`). The kinds, and what each is anchored to: `charter` (the workspace), `product` (a
 project), `project_profile` (a project or a project group), `repo_profile` (a repo or a repo group),
-`feature`, `design` and `spec` (a work item or epic), and `reference` (any of these, or the
-workspace). A kind's statuses, sections and soft budget are in code, on `Doc`; `budget` on a doc
+`feature` (a feature), `design` and `spec` (a work item or epic), and `reference` (any of these, or
+the workspace). A kind's statuses, sections and soft budget are in code, on `Doc`; `budget` on a doc
 replaces its kind's.
 
 **Entries** (`Entry`). A statement is at most 400 characters; only a `text` block may be longer. A
 rule, decision or must hold needs a reason. These are database constraints, so no write path skips
-them. An entry's key (`M3`: a prefix per kind and a number) comes from a counter kept per doc, so a
+them. The rules that need another row (a section fits its doc, an override names a charter rule that
+isn't a floor) run in the model's `save()`, so write entries through it, never with `update()`. An entry's key (`M3`: a prefix per kind and a number) comes from a counter kept per doc, so a
 key is never used twice, even after its entry is deleted. A `floor` rule in the charter can't be
 overridden; `overrides` names the charter rule an entry overrides.
 
@@ -666,7 +667,7 @@ The two lists are paginated, 100 at most. A bad address or question answers 400 
 
 A doc the caller may not read answers the same 404 as one that doesn't exist. Addresses, projects,
 repos and work items the caller can't see are left out of what they can. Archiving a work item
-keeps its docs readable.
+or a project keeps its docs readable to the same people, so old citations still resolve.
 
 ## Images
 

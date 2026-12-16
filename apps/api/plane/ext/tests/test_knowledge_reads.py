@@ -303,6 +303,27 @@ def test_watching_a_path(as_user, base, create_user):
     assert watching("repo:api:src/steps/a.py") == {"R3"}
 
 
+def test_watches_show_only_entries_the_caller_can_read(
+    as_user, base, workspace, project, other_project, normal, create_user
+):
+    """Every doc watches one path of the repo both projects share."""
+    for doc in base.docs.values():
+        EntryWatch.objects.create(entry=doc.entries.get(key="R1"), repo=base.shared, path="src")
+    guest = member(workspace, "guest", [project], role=5, workspace_role=5)
+
+    def watching(user):
+        return {address.split("#")[0] for address in as_user(user).found(watches="repo:shared:src/a.py")}
+
+    assert watching(create_user) == set(base.docs) - {"repo:orphan/profile"}
+    assert watching(member(workspace, "outsider", [other_project])) == WORKSPACE_WIDE | {"repo:shared/profile"}
+    assert watching(guest) == watching(member(workspace, "admin", workspace_role=20)) == set()
+
+
+def test_an_archived_projects_docs_stay_readable(as_user, base, project, create_user):
+    type(project).objects.filter(pk=project.pk).update(archived_at="2026-01-01T00:00:00Z")
+    assert as_user(create_user).get("docs", address="project:EP/profile").status_code == 200
+
+
 @pytest.mark.parametrize(
     "route,query",
     [
