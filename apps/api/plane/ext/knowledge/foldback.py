@@ -64,7 +64,6 @@ class Foldback:
         return self.started and (self.since is None or at >= self.since)
 
 
-@epic_scope("all")  # an item list hides epics, and an epic may implement an idea
 def collect(pks):
     """{item id: its Foldback}, cleared rows included, in a fixed number of queries."""
     issues = Issue.objects.filter(pk__in=pks).select_related("project", "state").defer(*LARGE)
@@ -77,12 +76,14 @@ def collect(pks):
     return found
 
 
+@epic_scope("all")
 def is_empty(issue_id):
     """Whether nothing is left to fold back, hidden from a reader or not. False for an item that isn't there."""
     found = [*collect([issue_id]).values()]
     return bool(found) and found[0].empty
 
 
+@epic_scope("all")  # an item list hides epics, and the idea may be one
 def foldback(reader, pks):
     """{item id: its list} for those of these items the reader can read."""
     found = collect(reader.issues().filter(pk__in=pks).values_list("pk", flat=True))

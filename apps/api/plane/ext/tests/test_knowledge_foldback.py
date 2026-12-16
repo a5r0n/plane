@@ -513,14 +513,19 @@ def test_only_the_last_open_implementer_lists_the_design(team, item, idea, proje
     assert read(team.agent, item)["designs"] == []
 
 
-def test_an_open_epic_counts_on_the_list(team, item, idea, project, states):
-    """The list hides epics, and whether one is still open must show through it."""
+def test_epics_count_on_the_list(team, item, idea, project, states):
+    """The list hides epics, and an idea or another implementer that is one must still count."""
     if team.route != "v1":
         pytest.skip("the web app reads one at a time")
-    relate(idea, make_issue(project, "Other", state=states["doing"], epic=True), "implemented_by")
     url = f"/api/v1/workspaces/{team.workspace.slug}/projects/{project.id}/work-items/"
-    (row,) = results(team.agent.client.get(url, {"fields": "id,foldback"}))
-    assert row["id"] == str(item.id) and row["foldback"]["designs"] == []
+
+    def designs():
+        (row,) = results(team.agent.client.get(url, {"fields": "id,foldback"}))
+        return [design["idea"] for design in row["foldback"]["designs"]]
+
+    assert designs() == [key(idea)]
+    relate(idea, make_issue(project, "Other", state=states["doing"], epic=True), "implemented_by")
+    assert designs() == []
 
 
 def test_settling_the_design_takes_it_off(team, item, idea):
