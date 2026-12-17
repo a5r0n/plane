@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-"""The effects a step's outcome may run: state, assign and comment."""
+"""The effects a step's outcome may run: state, assign, comment and baseline."""
 
 import logging
 import uuid
@@ -46,6 +46,7 @@ def find_member(project_id, value):
 class State:
     name = "state"
     takes_value = True
+    outcomes = ("done", "failed")
 
     def check(self, value, project_id):
         if find_state(project_id, value) is None:
@@ -68,6 +69,7 @@ class State:
 class Assign:
     name = "assign"
     takes_value = True
+    outcomes = ("done", "failed")
     RELATIVE = {"next": 1, "previous": -1}
 
     def check(self, value, project_id):
@@ -120,6 +122,7 @@ class Assign:
 class Comment:
     name = "comment"
     takes_value = False
+    outcomes = ("done", "failed")
 
     def check(self, value, project_id):
         return None
@@ -146,4 +149,22 @@ class Comment:
         ctx.publish_comment(IssueCommentSerializer(comment).data, comment.id)
 
 
-PLUGINS = {plugin.name: plugin for plugin in (State(), Assign(), Comment())}
+class Baseline:
+    """Record what the item's spec says now as what was agreed; with `=design`, its design too."""
+
+    name = "baseline"
+    takes_value = None
+    outcomes = ("done",)  # a rejection agrees to nothing
+
+    def check(self, value, project_id):
+        if value not in (None, "design"):
+            raise EffectError(f"baseline={value}: only baseline or baseline=design")
+
+    def apply(self, ctx, value):
+        from plane.ext.knowledge.baselines import agree  # it imports the effects
+
+        self.check(value, ctx.issue.project_id)
+        agree(ctx, design=value == "design")
+
+
+PLUGINS = {plugin.name: plugin for plugin in (State(), Assign(), Comment(), Baseline())}

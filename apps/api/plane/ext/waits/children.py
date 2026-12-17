@@ -46,6 +46,3 @@ class Children:
         if closed and all(closed):
             return "done", f"all {len(closed)} {'blocks' if steps else 'blocking items'} closed"
         return None
-
-
-PLUGINS = {plugin.name: plugin for plugin in (Children(),)}

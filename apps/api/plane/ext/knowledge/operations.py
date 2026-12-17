@@ -13,7 +13,7 @@ from django.core.exceptions import ValidationError
 from django.db import connection
 from django.db.models import ForeignKey, Max
 
-from plane.db.models import Project, WorkspaceMember
+from plane.db.models import Issue, Project, WorkspaceMember
 from plane.ext.knowledge.addresses import Address, AddressError, clean_path, parse
 from plane.ext.knowledge.models import (
     Doc,
@@ -111,9 +111,15 @@ def check(operations):
 
 
 def lock(workspace_id, address):
-    """One write at a time per doc, held to the end of the transaction, also while the doc doesn't exist."""
+    """One write at a time per doc, held to the end of the transaction, also while the doc doesn't exist.
+    A spec's or design's item is locked first: a step write holds that when its effects come for the doc."""
+    if address.form in ("spec", "design"):
+        where = {"project__identifier": address.project, "sequence_id": address.number}
+        items = Issue.all_objects.filter(workspace_id=workspace_id, **where)
+        list(items.select_for_update(of=("self",)).only("pk"))
+    name = f"squadron-knowledge:{workspace_id}:{address.doc}"
     with connection.cursor() as cursor:
-        cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", [f"squadron-knowledge:{workspace_id}:{address}"])
+        cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", [name])
 
 
 def explain(exc):

@@ -9,6 +9,7 @@ from rest_framework.response import Response
 
 from plane.ext.epics.scope import epic_scope
 from plane.ext.knowledge.access import Reader
+from plane.ext.knowledge.baselines import missed
 from plane.ext.knowledge.models import Doc
 from plane.ext.knowledge.scope import is_done, is_goal, is_must_hold, is_question, name_of, walk_items
 from plane.ext.knowledge.sources import Sources
@@ -29,11 +30,12 @@ def readiness(reader, pks):
     """{item id: its readiness} for those of these items the reader can read."""
     scopes = walk_items(reader, pks)
     sources = Sources(reader, scopes)
-    return {scope.item.pk: _judge(scope, sources.of(scope)) for scope in scopes}
+    unrecorded = missed([scope.item.pk for scope in scopes])
+    return {scope.item.pk: _judge(scope, sources.of(scope), unrecorded.get(scope.item.pk, {})) for scope in scopes}
 
 
-def _judge(scope, sources):
-    reasons = [*_spec(scope), *_repo(scope), *_sources(sources), *_questions(scope), *_baseline(scope)]
+def _judge(scope, sources, unrecorded):
+    reasons = [*_spec(scope), *_repo(scope), *_sources(sources), *_questions(scope), *_baseline(scope, unrecorded)]
     warnings = []
     if not scope.changes:
         warnings.append(row("no_changes", "The spec names no feature this item changes."))
@@ -83,13 +85,30 @@ def _questions(scope):
                 yield row("open_question", f"{entry.address} is still open: {entry.body}", entry.address)
 
 
-def _baseline(scope):
-    """Only of an item that's started: one that isn't gets its baseline as it starts."""
-    state = scope.item.state
-    if state is None or state.group != STARTED:
-        return
-    if scope.spec is None or scope.spec.doc.baseline_id is None:
-        yield row("not_baselined", f"{name_of(scope.item)} has started, and its spec has no baseline.")
+def _baseline(scope, unrecorded):
+    """One row for the spec, whatever it lacks, and one for the design. However an approval's baseline went missing,
+    the step is done and the doc says nothing newer."""
+    name, state = name_of(scope.item), scope.item.state
+    if Doc.Kind.SPEC in unrecorded:
+        step, _ = unrecorded[Doc.Kind.SPEC]
+        yield row(
+            "not_baselined",
+            f"{step.title!r} is done, but it recorded no baseline of {name}'s spec. Set it back to pending with "
+            "baseline on its `on done:` line, and have it approved again.",
+        )
+    elif state is not None and state.group == STARTED and (scope.spec is None or not scope.spec.doc.baseline_id):
+        yield row("not_baselined", f"{name} has started, and its spec has no baseline.")
+    if Doc.Kind.DESIGN in unrecorded:
+        step, doc = unrecorded[Doc.Kind.DESIGN]
+        address = f"{name}/design"
+        missing = "" if doc else f" {address} doesn't exist yet, so write it first."
+        yield row(
+            "not_baselined",
+            f"{step.title!r} is done, but it recorded no baseline of {address}.{missing} Set it back to pending with "
+            "baseline=design on its `on done:` line. The owner then has to press Approve on it themselves: nobody "
+            "else's finish approves a design.",
+            address,
+        )
 
 
 class SessionReadinessEndpoint(Session, KnowledgeBase):

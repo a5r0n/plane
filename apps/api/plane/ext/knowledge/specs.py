@@ -18,7 +18,7 @@ from plane.ext.knowledge.operations import lock
 from plane.utils.exception_logger import log_exception
 
 SPEC, STARTED = Doc.Kind.SPEC, "started"
-OPENING = "Nothing was written in this spec when its item started."
+OPENING = "Nothing was written here when this was baselined."
 
 
 def address_of(issue):
@@ -64,7 +64,7 @@ def _follow(row):
     issue = Issue.objects.select_related("project").filter(pk=row.issue_id).first()
     if issue is None:
         return
-    lock(issue.workspace_id, address_of(issue).doc)
+    lock(issue.workspace_id, address_of(issue))
     issue = Issue.objects.select_related("state", "project").get(pk=issue.pk)  # as it is now that we hold the lock
     ensure([issue])
     doc = Doc.objects.filter(kind=SPEC, issue=issue).first()
@@ -80,6 +80,13 @@ def _follow(row):
     if not starts:
         return
     moved_at = _moved_at(row)
+    from plane.ext.knowledge.baselines import approved_by  # it imports this module
+
+    if approved_by(issue, moved_at):  # its baseline stands
+        if doc.baseline_id is None:  # or it's missing: protect the spec, and record no time, so readiness still says so
+            baseline(doc, moved_at)
+            Doc.objects.filter(pk=doc.pk).update(baselined_at=None)
+        return
     # the first move also corrects what its item's own late "created" row recorded
     if doc.baselined_at is None or (first and doc.baselined_at <= moved_at):
         baseline(doc, moved_at)
@@ -123,7 +130,7 @@ def baseline(doc, at):
             workspace_id=doc.workspace_id,
             doc=doc,
             issue_id=doc.issue_id,
-            address=address_of(doc.issue).doc,
+            address=doc.address.doc,
             status=Revision.Status.APPLIED,
             level=0,
             reason=OPENING,

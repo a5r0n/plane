@@ -37,6 +37,7 @@ class WorkItemStep(ProjectBaseModel):
     not_before = models.DateTimeField(null=True, blank=True)
     # what Plane found when it finished a wait, e.g. {"head": <sha>}, else null; callers only read it
     result = models.JSONField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)  # when it got its status; null while pending
 
     ORDER = ("sort_order", "created_at", "id")
 

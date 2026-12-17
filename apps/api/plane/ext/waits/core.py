@@ -12,13 +12,15 @@ from fnmatch import fnmatchcase
 from django.db import transaction
 
 from plane.ext.waits import config
-from plane.ext.waits.children import PLUGINS
+from plane.ext.waits.children import Children
+from plane.ext.waits.foldback import Foldback
 from plane.utils.exception_logger import log_exception
 
 LINE_RE = re.compile(r"^[ \t]*(wait|ends):[ \t]*([\w-]+)([^\n]*)$", re.M | re.I)  # one line
 PARAM_RE = re.compile(r"^([A-Za-z_][\w-]*)=(\S+)$")
 SCAN = 500  # newest rows of the type's field looked at per decision
 SWAP = 10  # seconds two resets handled at once may be stamped out of order
+PLUGINS = {plugin.name: plugin for plugin in (Children(), Foldback())}
 DONE, FAILED, RESET = "done", "failed", "reset"
 HEAD_RE = re.compile(r"^[ \t]*head:[ \t]*`?([0-9a-f]{7,40})\b", re.M | re.I)  # a delivery note's commit
 

@@ -102,8 +102,33 @@ describe("effectLine", () => {
   it("says what finishes a wait, and nothing for a plain step", () => {
     const ci = step({ detail: "Checks.\nwait: ci pr=53 head=abcdef1" });
     expect(effectLine(ci, [ci], nameOf)).toBe("Finishes by itself when the checks on PR 53 pass.");
+    const foldback = step({ detail: "Wait: Foldback" });
+    expect(effectLine(foldback, [foldback], nameOf)).toBe("Finishes by itself when nothing is left to fold back.");
+    expect(plainDetail("Wait: Foldback")).toBe("");
     const plain = step({ detail: "Build it." });
     expect(effectLine(plain, [plain], nameOf)).toBeUndefined();
+  });
+});
+
+describe("effectLine on an approval", () => {
+  const approve = (...effects: [string, string | null][]) => {
+    const done = effects.map(([effect, value]) => ({ effect, value }));
+    const actions = [{ label: "Approve", outcome: "done" as const, note: false }];
+    const current = step({ title: "Approve plan", actions, effects: { done, failed: [] } });
+    return effectLine(current, [current, step({ actor: PILOT })], nameOf);
+  };
+
+  it("says that Approve records what was agreed", () => {
+    expect(approve(["baseline", null])).toBe("Approve records the spec as agreed.");
+    expect(approve(["state", "In Progress"], ["baseline", null], ["assign", "next"])).toBe(
+      "Approve records the spec as agreed and hands the item to Pilot, In Progress."
+    );
+  });
+
+  it("names the design too, and joins three things", () => {
+    expect(approve(["baseline", "design"], ["comment", null], ["state", "In Progress"])).toBe(
+      "Approve records the spec and the design as agreed, posts your note and sets the item to In Progress."
+    );
   });
 });
 

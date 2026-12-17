@@ -138,6 +138,43 @@ describe("a work item's spec", () => {
     expect(found.issues).toMatchObject([{ id: item.id, matched: "spec" }]);
     expect(await agent.call("GET", `${items}${item.id}/`)).not.toHaveProperty("spec");
   });
+
+  it("is baselined by the owner's Approve on a plan, each time", async () => {
+    const items = `projects/${stack.projectId}/work-items/`;
+    const item = await api.call<{ id: string; sequence_id: number }>("POST", items, { name: "Approved" });
+    const steps = `${items}${item.id}/steps/`;
+    type Baselined = { spec: { baseline: string | null; baselined_at: string | null } };
+    const spec = async () => (await agent.call<Baselined>("GET", `${items}${item.id}/?fields=spec`)).spec;
+    const revise = (operation: object) =>
+      agent.call<Revision>("POST", "knowledge/revisions/", {
+        address: `E2E-${item.sequence_id}/spec`,
+        reason: "Asked for.",
+        operations: [operation],
+      });
+    const approve = async () => {
+      const plan = { title: "Approve plan", detail: "actions: Approve=done\non done: baseline" };
+      const step = await agent.call<{ id: string }>("POST", steps, plan);
+      expect(await api.call("PATCH", `${steps}${step.id}/`, { action: "Approve" })).toMatchObject({ status: "done" });
+      return spec();
+    };
+    const kept = { op: "add", kind: "must_hold", section: "Must hold", body: "Never loses a row.", reason: "Trust." };
+    const change = (body: string) => revise({ op: "supersede", keys: ["M1"], body });
+
+    expect(await revise(kept)).toMatchObject({ status: "applied" });
+    expect(await change("Never loses a column.")).toMatchObject({ status: "applied" });
+    expect(await spec()).toMatchObject({ baseline: null });
+    const first = await approve();
+    expect(first.baseline).toBeTruthy();
+
+    expect(await revise({ ...kept, body: "Never loses a cell." })).toMatchObject({ status: "applied" });
+    const second = await approve();
+    expect(second.baseline).toBeTruthy();
+    expect(second.baseline).not.toBe(first.baseline);
+    expect(Date.parse(second.baselined_at ?? "")).toBeGreaterThan(Date.parse(first.baselined_at ?? ""));
+    expect(await revise({ op: "supersede", keys: ["M2"], body: "May lose a row." })).toMatchObject({
+      status: "proposed",
+    });
+  });
 });
 
 describe("confirming knowledge", () => {
@@ -321,5 +358,23 @@ describe("an item's foldback list", () => {
     const { route, body } = after.answers[0].mark;
     await agent.call("POST", `knowledge/${route}/`, body);
     expect(await foldback()).toMatchObject({ empty: true, answers: [] });
+  });
+
+  it("finishes a step that waits for it, at once or when the last one is dealt with", async () => {
+    const states = await api.call<{ results: { id: string; group: string }[] }>("GET", `${project}states/`);
+    const state = states.results.find((one) => one.group === "started")?.id;
+    const item = await api.call<{ id: string }>("POST", `${project}work-items/`, { name: "Folded back", state });
+    const path = `${project}work-items/${item.id}/`;
+    type Step = { id: string; status: string };
+    const wait = () => agent.call<Step>("POST", `${path}steps/`, { title: "Fold back", detail: "wait: foldback" });
+    expect(await wait()).toMatchObject({ status: "done", note: "nothing left to fold back" });
+
+    await api.call("POST", `${path}comments/`, { comment_html: "<p>Just this once.</p>" });
+    const step = await wait();
+    expect(step.status).toBe("pending");
+    const found = await agent.call<{ foldback: Foldback }>("GET", `${path}?fields=foldback`);
+    const { route, body } = found.foldback.answers[0].mark;
+    await agent.call("POST", `knowledge/${route}/`, body);
+    expect(await agent.call("GET", `${path}steps/${step.id}/`)).toMatchObject({ status: "done" });
   });
 });
