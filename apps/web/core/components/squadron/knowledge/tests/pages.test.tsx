@@ -99,6 +99,15 @@ describe("the address page", () => {
     await waitFor(() => expect(api.page).toHaveBeenCalledTimes(3));
   });
 
+  it("says where a fact is from, next to its Confirm", async () => {
+    const from = { item: null, comment: null, step: null, source: "The console, see charter#R2" };
+    openAt("charter#R1", { doc: doc([entry({ kind: "fact", confirmed: false, from })]), owner: true });
+    const card = await screen.findByRole("article");
+    expect(card.textContent).toContain("Where it's from: The console, see charter#R2");
+    expect(within(card).getByRole("link", { name: "charter#R2" })).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Confirm" })).toBeTruthy();
+  });
+
   it("shows why a Confirm was refused", async () => {
     openAt("charter", { doc: doc([entry({ confirmed: false })]), owner: true });
     api.confirm.mockRejectedValue({ error: "only an owner account confirms" });

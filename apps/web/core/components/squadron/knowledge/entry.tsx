@@ -87,6 +87,11 @@ export function EntryCard({ entry, marked = false, canConfirm = false, onConfirm
           Overrides <AddressLink address={entry.overrides} />
         </div>
       )}
+      {entry.from.source && (
+        <div className="break-words text-tertiary">
+          Where it&apos;s from: <LinkedText text={entry.from.source} />
+        </div>
+      )}
       {entry.from.item && (
         <div className="text-12 text-tertiary">
           From{" "}

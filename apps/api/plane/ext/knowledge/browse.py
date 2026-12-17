@@ -130,7 +130,12 @@ class PageEndpoint(Session, KnowledgeBase):
             return Response({**page, "file": {"repo": repo.name, "path": address.path, "url": file_url(repo, address)}})
         doc = reader.doc_at(address)
         if doc is None:
-            return _error("Doc not found", status.HTTP_404_NOT_FOUND)
+            feature = feature_at(reader, address)
+            if feature is None:
+                return _error("Doc not found", status.HTTP_404_NOT_FOUND)
+            return Response(
+                {**page, "doc": unwritten(address, feature), "entry": None, "items": open_items(reader, feature)}
+            )
         entry = reader.entry_at(address) if address.key else None
         return Response(
             {
@@ -140,6 +145,25 @@ class PageEndpoint(Session, KnowledgeBase):
                 "items": open_items(reader, doc.feature) if doc.kind == Doc.Kind.FEATURE else None,
             }
         )
+
+
+def feature_at(reader, address):
+    if address.form != "feature":
+        return None
+    return reader.features().filter(project__identifier=address.project, slug=address.name).first()
+
+
+def unwritten(address, feature):
+    """What a page shows as the doc of a feature that has none yet."""
+    return {
+        "address": address.doc,
+        "kind": Doc.Kind.FEATURE,
+        "title": feature.name,
+        "summary": "",
+        "status": "active",
+        "sections": [],
+        "entries": [],
+    }
 
 
 def file_url(repo, address):

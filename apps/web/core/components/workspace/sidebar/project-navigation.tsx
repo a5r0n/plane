@@ -100,7 +100,10 @@ export const ProjectNavigation = observer(function ProjectNavigation(props: TPro
         name: "Knowledge",
         href: `/${workspaceSlug}/projects/${projectId}/knowledge`,
         icon: BookOpen,
-        access: [EUserPermissions.ADMIN, EUserPermissions.MEMBER, EUserPermissions.GUEST],
+        // a guest who sees only their own items can't read the project's docs
+        access: project?.guest_view_all_features
+          ? [EUserPermissions.ADMIN, EUserPermissions.MEMBER, EUserPermissions.GUEST]
+          : [EUserPermissions.ADMIN, EUserPermissions.MEMBER],
         shouldRender: true,
         sortOrder: 1.6,
       },

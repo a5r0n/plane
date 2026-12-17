@@ -1080,11 +1080,13 @@ the revision's id and the addresses it touched, never the text.
 
 - `/<slug>/projects/<id>/knowledge/`, the Knowledge entry in the project sidebar: the product doc, the feature
   tree, then the charter, profiles, active designs and references. Specs, and docs that are settled or retired,
-  aren't listed. Read from `knowledge/index/?project=<id>`.
+  aren't listed. A guest who can't read the project's docs doesn't get the entry. Read from
+  `knowledge/index/?project=<id>`.
 - `/<slug>/knowledge/?address=<any address>` opens every form. It marks the entry named and scrolls to it, also
   one that was replaced (with a link to its successor) or retired. An owner account sees Confirm on each
   unconfirmed entry. Below are the doc's revisions, and on a feature the open items changing it. `levels` shows
-  the policy, and a file links to GitHub. Read from `knowledge/page/?address=`.
+  the policy, and a file links to GitHub. A feature with no doc yet has a page too. Read from
+  `knowledge/page/?address=`.
 - `/<slug>/knowledge/inbox/`: what waits on the owner, then what waits on a review, newest first and at most 100
   of each. Accept and Reject show only to an account that may decide that one; the decide route still checks.
   Read from `knowledge/inbox/`. The push opens this path, so `INBOX` in `notify.py` and the web route change together.

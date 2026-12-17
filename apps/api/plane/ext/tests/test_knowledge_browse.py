@@ -112,6 +112,24 @@ def test_a_feature_page_lists_the_open_items_changing_it(
     assert reader.read("page", address="charter")["items"] is None
 
 
+def test_a_feature_with_no_doc_yet_has_a_page(browse, team, project, normal, workspace, other_project):  # noqa: F811
+    feature = {"op": "feature", "name": "Billing", "status": "planned"}
+    team.owner.accept(ok(team.agent.propose("feature:EP/billing", feature))["id"])
+    assert not Doc.objects.filter(kind="feature", feature__slug="billing").exists()
+    FeatureChange.objects.create(issue=normal, feature=Feature.objects.get(slug="billing"))
+    reader = browse(team.agent.user)
+    listed = reader.read("index", project=str(project.id))["features"]
+    assert "feature:EP/billing" in {row["address"] for row in listed}
+    for address in ("feature:EP/billing", "feature:EP/billing#R1"):
+        page = reader.read("page", address=address)
+        assert (page["doc"]["address"], page["doc"]["title"]) == ("feature:EP/billing", "Billing")
+        assert page["doc"]["entries"] == [] and page["entry"] is None
+        assert [row["name"] for row in page["items"]] == [normal.name]
+    assert reader.get("page", address="feature:EP/nope").status_code == 404
+    outsider = browse(member(workspace, "outsider", [other_project]))
+    assert outsider.get("page", address="feature:EP/billing").status_code == 404
+
+
 # a project's index
 
 
