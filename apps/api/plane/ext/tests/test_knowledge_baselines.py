@@ -4,6 +4,7 @@
 
 """What an approval records, and the ways it can fail to: the `baseline` effect, readiness and a design's status."""
 
+import json
 from datetime import timedelta
 from unittest import mock
 
@@ -249,6 +250,21 @@ def test_nor_can_a_wait_the_owner_sets_off(team, item, path, project, states):
     tell(item, timezone.now(), field="blocked_by", actor_id=team.owner.user.id)
     step.refresh_from_db()
     assert (step.status, step.updated_by_id) == ("done", team.owner.user.id)
+    not_approved(team, item)
+
+
+def test_nor_can_a_merge_the_owner_makes(team, item, path):
+    step = path.step(team.owner, "Design session", detail=f"ends: merged pr=7\n{DESIGN}")
+    merged = {
+        "pr": "https://github.com/acme/api/pull/7",
+        "base": "main",
+        "default_branch": "main",
+        "merge_sha": "a" * 40,
+    }
+    owner = team.owner.user.id
+    tell(item, timezone.now(), verb="merged", field="github", actor_id=owner, new_value=json.dumps(merged))
+    step.refresh_from_db()
+    assert (step.status, step.updated_by_id) == ("done", owner)
     not_approved(team, item)
 
 
