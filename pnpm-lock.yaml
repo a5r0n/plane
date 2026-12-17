@@ -1097,6 +1097,12 @@ importers:
       '@tanstack/react-table':
         specifier: 'catalog:'
         version: 8.21.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@tiptap/core':
+        specifier: 'catalog:'
+        version: 2.26.3(@tiptap/pm@2.26.1)
+      '@tiptap/pm':
+        specifier: 'catalog:'
+        version: 2.26.1
       axios:
         specifier: 1.18.1
         version: 1.18.1

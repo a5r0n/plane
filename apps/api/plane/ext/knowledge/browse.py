@@ -1,0 +1,189 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""The web app's knowledge pages: a project's docs, one page per address, and the inbox."""
+
+import uuid
+from urllib.parse import quote
+
+from django.db.models import Q
+from rest_framework import status
+from rest_framework.response import Response
+
+from plane.db.models import Issue
+from plane.ext.effects.core import CLOSED_GROUPS
+from plane.ext.epics.scope import epic_scope
+from plane.ext.knowledge import identities, levels
+from plane.ext.knowledge.access import Reader
+from plane.ext.knowledge.addresses import AddressError, parse
+from plane.ext.knowledge.models import Doc, FeatureChange, LevelsPolicy, Revision
+from plane.ext.knowledge.revision_views import RevisionBase, revision_data
+from plane.ext.knowledge.scope import name_of
+from plane.ext.knowledge.views import KnowledgeBase, LevelsEndpoint, _error, doc_data, entry_data
+from plane.ext.session import Session
+
+LISTED = 100  # cards per inbox list, and open items per feature
+
+
+def waiting_on(reader, who):
+    """Proposed revisions that wait on "owner" or "review", as Revision.waits_on says."""
+    found = reader.revisions().filter(status=Revision.Status.PROPOSED)
+    return found.filter(level=1) if who == "review" else found.filter(Q(level__isnull=True) | ~Q(level=1))
+
+
+def title_of(doc):
+    if doc.anchor is None or doc.kind == Doc.Kind.REFERENCE:
+        return doc.slug or "Charter"
+    target = getattr(doc, doc.anchor)
+    return f"{name_of(target)} {target.name}" if doc.anchor == "issue" else target.name
+
+
+def row(doc):
+    return {
+        "address": str(doc.address),
+        "kind": doc.kind,
+        "title": title_of(doc),
+        "summary": doc.summary,
+        "status": doc.status,
+    }
+
+
+class IndexEndpoint(Session, KnowledgeBase):
+    """GET ?project=<id>: the project's product doc, features and docs, and how much waits in the inbox."""
+
+    def get(self, request, slug):
+        reader = Reader(request.user, slug)
+        try:
+            pk = uuid.UUID(request.query_params.get("project", ""))
+        except ValueError:
+            return _error("project must be a project's id")
+        project = reader.visible_projects().filter(pk=pk, workspace__slug=slug).first()
+        if project is None:
+            return _error("Project not found", status.HTTP_404_NOT_FOUND)
+        repos = reader.repos().filter(projects=project)
+        groups = reader.groups().filter(Q(repos__in=repos) | Q(project_links__project=project))
+        here = (
+            Q(project=project)
+            | Q(repo__in=repos.values("pk"))
+            | Q(group__in=groups.values("pk"))
+            | Q(feature__project=project)
+            | Q(issue__project=project)
+        )
+        nowhere = Q(project=None, repo=None, group=None, feature=None, issue=None)
+        kind, docs = Doc.Kind, {}
+        for doc in (
+            reader.docs().filter(here | nowhere).exclude(kind=kind.SPEC).exclude(status__in=("settled", "retired"))
+        ):
+            docs.setdefault(doc.kind, []).append(doc)
+        product = next(iter(docs.get(kind.PRODUCT, [])), None)
+        summaries = {doc.feature_id: doc.summary for doc in docs.get(kind.FEATURE, [])}
+        features = reader.features().filter(project=project).exclude(status="removed").select_related("parent")
+        return Response(
+            {
+                "owner": identities.is_owner(request.user.id),
+                "waiting": {who: waiting_on(reader, who).count() for who in ("owner", "review")},
+                "product": product and doc_data(reader, product),
+                "features": [
+                    {
+                        "address": f"feature:{project.identifier}/{feature.slug}",
+                        "slug": feature.slug,
+                        "name": feature.name,
+                        "status": feature.status,
+                        "parent": feature.parent.slug if feature.parent else None,
+                        "summary": summaries.get(feature.pk, ""),
+                    }
+                    for feature in features
+                ],
+                "docs": [
+                    row(doc)
+                    for one in (
+                        kind.CHARTER,
+                        kind.PROJECT_PROFILE,
+                        kind.REPO_PROFILE,
+                        kind.DESIGN,
+                        kind.REFERENCE,
+                    )
+                    for doc in docs.get(one, [])
+                ],
+            }
+        )
+
+
+class PageEndpoint(Session, KnowledgeBase):
+    """GET ?address=<any address>: what its page shows. `entry` is the one named, whatever its status."""
+
+    def get(self, request, slug):
+        try:
+            address = parse(request.query_params.get("address"))
+        except AddressError as exc:
+            return _error(str(exc))
+        reader = Reader(request.user, slug)
+        page = {"address": str(address), "owner": identities.is_owner(request.user.id)}
+        if address.form == "levels":
+            answer = LevelsEndpoint.get(self, request, slug)
+            return Response({**page, "levels": answer.data}) if answer.status_code == 200 else answer
+        if address.form == "file":
+            repo = reader.repos().filter(name=address.name).first()
+            if repo is None:
+                return _error("Repo not found", status.HTTP_404_NOT_FOUND)
+            return Response({**page, "file": {"repo": repo.name, "path": address.path, "url": file_url(repo, address)}})
+        doc = reader.doc_at(address)
+        if doc is None:
+            return _error("Doc not found", status.HTTP_404_NOT_FOUND)
+        entry = reader.entry_at(address) if address.key else None
+        return Response(
+            {
+                **page,
+                "doc": {**doc_data(reader, doc), "title": title_of(doc)},
+                "entry": entry_data(reader, [entry])[0] if entry else None,
+                "items": open_items(reader, doc.feature) if doc.kind == Doc.Kind.FEATURE else None,
+            }
+        )
+
+
+def file_url(repo, address):
+    if not repo.github:
+        return None
+    view = "tree" if address.path.endswith("/") else "blob"
+    anchor = f"#{quote(address.heading)}" if address.heading else ""
+    return f"https://github.com/{repo.github}/{view}/{quote(repo.default_branch)}/{quote(address.path)}{anchor}"
+
+
+@epic_scope("all")
+def open_items(reader, feature):
+    """The open work items that change a feature, newest first."""
+    changing = FeatureChange.objects.filter(feature=feature).values("issue")
+    found = (
+        Issue.issue_objects.filter(pk__in=reader.issues().filter(pk__in=changing).values("pk"))
+        .exclude(state__group__in=CLOSED_GROUPS)
+        .select_related("project", "state")
+        .order_by("-created_at")
+    )
+    return [
+        {"item": name_of(issue), "name": issue.name, "state": issue.state.name if issue.state else None}
+        for issue in found[:LISTED]
+    ]
+
+
+class InboxEndpoint(Session, RevisionBase):
+    """GET: the proposals that wait on the owner, then those that wait on a review, newest first."""
+
+    http_method_names = ["get"]
+
+    def get(self, request, slug):
+        reader, me = Reader(request.user, slug), str(request.user.id)
+        owner = identities.is_owner(me)
+        policy = LevelsPolicy.objects.filter(workspace__slug=slug).first()
+        # with no readable identity config nobody decides, so nobody is offered to
+        reviewer = identities.readable() and bool(policy) and me in levels.reviewers(levels.load(policy.workspace_id))
+
+        def cards(who):
+            found = self.rows(reader).filter(pk__in=waiting_on(reader, who).values("pk"))
+            shown = revision_data(reader, found.order_by("-created_at", "id")[:LISTED])
+            for card in shown:
+                own = str(card["proposed_by"]) == me
+                card["can_decide"] = owner or (who == "review" and reviewer and not own)
+            return {"total": found.count(), "results": shown}
+
+        return Response({"owner": cards("owner"), "review": cards("review")})

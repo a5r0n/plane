@@ -17,6 +17,7 @@ import type { TCommentsOperations, TIssueComment } from "@plane/types";
 import { calculateTimeAgo, cn, getFileURL, renderFormattedDate, renderFormattedTime } from "@plane/utils";
 // components
 import { LiteTextEditor } from "@/components/editor/lite-text";
+import { useAddressLinks } from "@/components/squadron/knowledge/comment-links"; // squadron
 // local imports
 import { CommentReactions } from "../comment-reaction";
 import { CommentCardEditForm } from "./edit-form";
@@ -69,6 +70,7 @@ export const CommentCardDisplay = observer(function CommentCardDisplay(props: TC
   const avatarUrl = userDetails?.avatar_url ?? comment?.actor_detail?.avatar_url;
 
   const userReactions = activityOperations.userReactions(comment.id);
+  const addressLinks = useAddressLinks(workspaceSlug); // squadron
 
   // navigation
   const pathname = usePathname();
@@ -173,6 +175,7 @@ export const CommentCardDisplay = observer(function CommentCardDisplay(props: TC
               fontSize: "small-font",
             }}
             parentClassName="border-none"
+            extensions={addressLinks} // squadron
           />
           {shouldRenderReactions &&
             (renderFooter ? (

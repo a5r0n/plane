@@ -5,3 +5,7 @@
 **Edit:** EpicIcon on the Epics item
 
 **Why:** epics look like epics
+
+**Edit:** Knowledge item in the project sidebar
+
+**Why:** Knowledge pages

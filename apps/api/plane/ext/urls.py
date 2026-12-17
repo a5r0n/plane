@@ -9,6 +9,7 @@ from plane.ext.epics.urls import epic_patterns
 from plane.ext.feed import WorkspaceActivityFeedEndpoint
 from plane.ext.github.views import webhook as github_webhook
 from plane.ext.history import HistoryEndpoint
+from plane.ext.knowledge.browse import IndexEndpoint, InboxEndpoint, PageEndpoint
 from plane.ext.knowledge.confirm_views import (
     CitedByEndpoint,
     ConfirmEndpoint,
@@ -279,6 +280,10 @@ urlpatterns = [
             ("", "<uuid:pk>/decide/", SessionDecideEndpoint, "session-knowledge-revision-decide"),
         )
     ),
+    # the web app's knowledge pages
+    path(KNOWLEDGE + "index/", IndexEndpoint.as_view(), name="squadron-session-knowledge-index"),
+    path(KNOWLEDGE + "page/", PageEndpoint.as_view(), name="squadron-session-knowledge-page"),
+    path(KNOWLEDGE + "inbox/", InboxEndpoint.as_view(), name="squadron-session-knowledge-inbox"),
     path("users/me/push/config/", ConfigEndpoint.as_view(http_method_names=["get"]), name="squadron-push-config"),
     path(
         "users/me/push/subscriptions/",
