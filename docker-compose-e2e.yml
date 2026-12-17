@@ -154,3 +154,43 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+
+  # the web app behind one origin with the API, as it is served for real
+  web:
+    image: ${E2E_WEB_IMAGE:-plane-e2e/web:local}
+    build:
+      context: .
+      dockerfile: ./apps/web/Dockerfile.web
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  proxy:
+    image: caddy:2.11-alpine
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    ports:
+      - "127.0.0.1:${E2E_WEB_PORT:-13000}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      web:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+
+configs:
+  caddyfile:
+    content: |
+      :80 {
+        reverse_proxy /api/* api:8000
+        reverse_proxy /auth/* api:8000
+        reverse_proxy /live/* live:3000
+        reverse_proxy /* web:3000
+      }

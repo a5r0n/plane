@@ -4,7 +4,9 @@
 
 """The address parser: every form, both ways, and what it refuses."""
 
+import json
 import time
+from pathlib import Path
 
 import pytest
 
@@ -97,28 +99,18 @@ def test_covering_names_the_path_and_each_folder_above_it():
     assert covering("a/b/") == ["a", "a/b"]
 
 
-TEXTS = {
-    "see charter#R1.": ["charter#R1"],
-    "(EP-12/spec#M3), `EP-12/design#D1`": ["EP-12/spec#M3", "EP-12/design#D1"],
-    "feature:EP/steps#R1 repo:a.b/profile#F2 group:g/profile#F3": [
-        "feature:EP/steps#R1",
-        "repo:a.b/profile#F2",
-        "group:g/profile#F3",
-    ],
-    "project:EP/profile#R1, project:EP/product#D12; ref:terms#S1!": [
-        "project:EP/profile#R1",
-        "project:EP/product#D12",
-        "ref:terms#S1",
-    ],
-    "charter#R1 twice: charter#R1": ["charter#R1"],
-    "charter, EP-12/spec, EP-12, #R1, charter#r1, charter#R0, charter#R1st, mycharter#R1": [],
-    "https://x.example/charter#R1 repo:a:docs/charter#R1 a-charter#R1": [],
-}
+# the web app's parser is tested against the same texts
+SAMPLES = json.loads((Path(__file__).parent / "address_samples.json").read_text())
 
 
-@pytest.mark.parametrize("text", TEXTS)
-def test_find_reads_entry_addresses_in_running_text(text):
-    assert [str(address) for address in find(text)] == TEXTS[text]
+@pytest.mark.parametrize("sample", SAMPLES, ids=lambda sample: sample["text"][:40])
+def test_find_reads_entry_addresses_in_running_text(sample):
+    assert [str(address) for address in find(sample["text"])] == sample["entries"]
+    assert [str(parse(doc)) for doc in sample["docs"]] == sample["docs"]
+
+
+def test_find_names_each_address_once():
+    assert [str(address) for address in find("charter#R1 twice: charter#R1")] == ["charter#R1"]
 
 
 def test_listed_takes_only_what_a_line_starts_with():

@@ -12,6 +12,7 @@ import { EUserPermissionsLevel, EUserPermissions } from "@plane/constants";
 import { useTranslation } from "@plane/i18n";
 import { CycleIcon, IntakeIcon, ModuleIcon, PageIcon, ViewsIcon, WorkItemsIcon } from "@plane/propel/icons";
 import { EpicIcon } from "@plane/propel/icons"; // squadron
+import { BookOpen } from "lucide-react"; // squadron
 import type { EUserProjectRoles } from "@plane/types";
 // plane ui
 // components
@@ -91,6 +92,20 @@ export const ProjectNavigation = observer(function ProjectNavigation(props: TPro
         access: [EUserPermissions.ADMIN, EUserPermissions.MEMBER, EUserPermissions.GUEST],
         shouldRender: true,
         sortOrder: 1.5,
+      },
+      {
+        // squadron
+        i18n_key: "sidebar.knowledge",
+        key: "knowledge",
+        name: "Knowledge",
+        href: `/${workspaceSlug}/projects/${projectId}/knowledge`,
+        icon: BookOpen,
+        // a guest who sees only their own items can't read the project's docs
+        access: project?.guest_view_all_features
+          ? [EUserPermissions.ADMIN, EUserPermissions.MEMBER, EUserPermissions.GUEST]
+          : [EUserPermissions.ADMIN, EUserPermissions.MEMBER],
+        shouldRender: true,
+        sortOrder: 1.6,
       },
       {
         i18n_key: "sidebar.cycles",

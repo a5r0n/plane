@@ -26,8 +26,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # on PRs the E2E job builds backend and live, so nothing builds twice
-        image: ${{ fromJSON(github.event_name == 'push' && '["backend","frontend","admin","space","live"]' || '["frontend","admin","space"]') }}
+        # on PRs the E2E job builds backend, live and frontend, so nothing builds twice
+        image: ${{ fromJSON(github.event_name == 'push' && '["backend","frontend","admin","space","live"]' || '["admin","space"]') }}
     steps:
       - uses: actions/checkout@v6
       - uses: docker/setup-buildx-action@v4
@@ -61,7 +61,7 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
 
-  # Builds backend and live for the PR, then runs tests/e2e against them; see FORK.md (E2E).
+  # Builds backend, live and frontend for the PR, then runs tests/e2e against them; see FORK.md (E2E).
   e2e:
     name: E2E
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
@@ -77,7 +77,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           git fetch --depth=1 origin "$BASE"
-          if git diff --name-only "$BASE" HEAD | grep -qE '^(apps/api/|apps/live/|packages/|tests/e2e/|docker-compose-e2e\.yml$|pnpm-lock\.yaml$|\.github/workflows/squadron-images\.yml$)'; then
+          if git diff --name-only "$BASE" HEAD | grep -qE '^(apps/api/|apps/live/|apps/web/|packages/|tests/e2e/|docker-compose-e2e\.yml$|pnpm-lock\.yaml$|\.github/workflows/squadron-images\.yml$)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "No stack paths changed: building images only." >> "$GITHUB_STEP_SUMMARY"
@@ -94,12 +94,12 @@ jobs:
           buildkitd-config-inline: |
             [registry."docker.io"]
               mirrors = ["mirror.gcr.io"]
-      - name: Build backend and live
+      - name: Build backend, live and frontend
         uses: docker/bake-action@v7
         with:
           source: .
           files: docker-compose-e2e.yml
-          targets: migrator,live
+          targets: migrator,live,web
           load: ${{ steps.scope.outputs.run == 'true' }}
           set: |
             *.platform=linux/amd64
@@ -107,6 +107,8 @@ jobs:
             migrator.cache-to=type=gha,mode=max,scope=backend
             live.cache-from=type=gha,scope=live
             live.cache-to=type=gha,mode=max,scope=live
+            web.cache-from=type=gha,scope=frontend
+            web.cache-to=type=gha,mode=max,scope=frontend
       - name: Start migrations
         if: steps.scope.outputs.run == 'true'
         run: $COMPOSE up -d --no-build migrator # runs while the suite installs
@@ -118,7 +120,7 @@ jobs:
         if: steps.scope.outputs.run == 'true'
       - name: Install the suite
         if: steps.scope.outputs.run == 'true'
-        run: corepack enable pnpm && pnpm install --frozen-lockfile --filter @plane/e2e...
+        run: corepack enable pnpm && pnpm install --frozen-lockfile --filter @plane/e2e... && pnpm --filter @plane/e2e browser
       - name: Wait for the stack
         if: steps.scope.outputs.run == 'true'
         run: $COMPOSE up -d --no-build --wait --wait-timeout 300

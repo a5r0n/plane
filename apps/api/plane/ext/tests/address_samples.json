@@ -1,0 +1,37 @@
+[
+  { "text": "see charter#R1.", "entries": ["charter#R1"], "docs": [] },
+  { "text": "(EP-12/spec#M3), `EP-12/design#D1`", "entries": ["EP-12/spec#M3", "EP-12/design#D1"], "docs": [] },
+  {
+    "text": "feature:EP/steps#R1 repo:a.b/profile#F2 group:g/profile#F3",
+    "entries": ["feature:EP/steps#R1", "repo:a.b/profile#F2", "group:g/profile#F3"],
+    "docs": []
+  },
+  {
+    "text": "project:EP/profile#R1, project:EP/product#D12; ref:terms#S1!",
+    "entries": ["project:EP/profile#R1", "project:EP/product#D12", "ref:terms#S1"],
+    "docs": []
+  },
+  {
+    "text": "in `charter#R1`, **EP-12/spec#M3**, [ref:terms#S1](https://x.example) and **`group:g/profile#F3`**",
+    "entries": ["charter#R1", "EP-12/spec#M3", "ref:terms#S1", "group:g/profile#F3"],
+    "docs": []
+  },
+  { "text": "one line\ncharter#R1\nEP-1/spec#DN2", "entries": ["charter#R1", "EP-1/spec#DN2"], "docs": [] },
+  { "text": "ÉP-12/spec#M3 and écharter#R1", "entries": ["ÉP-12/spec#M3"], "docs": [] },
+  {
+    "text": "charter, levels, EP-12/spec, EP-12, #R1, charter#r1, charter#R0, charter#R1st, mycharter#R1",
+    "entries": [],
+    "docs": ["EP-12/spec"]
+  },
+  {
+    "text": "read feature:EP/steps: then repo:api/profile, group:g/profile and ref:big-terms.",
+    "entries": [],
+    "docs": ["feature:EP/steps", "repo:api/profile", "group:g/profile", "ref:big-terms"]
+  },
+  {
+    "text": "feature:EP/steps/x ref:terms.md ref:terms#nope ref:a_b EP-1/specs docs/EP-1/spec",
+    "entries": [],
+    "docs": []
+  },
+  { "text": "https://x.example/charter#R1 repo:a:docs/charter#R1 a-charter#R1", "entries": [], "docs": [] }
+]

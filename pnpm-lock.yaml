@@ -396,6 +396,9 @@ catalogs:
     pdf-parse:
       specifier: ^2.4.5
       version: 2.4.5
+    playwright-core:
+      specifier: 1.65.2
+      version: 1.65.2
     postcss-cli:
       specifier: ^11.0.0
       version: 11.0.1
@@ -1097,6 +1100,12 @@ importers:
       '@tanstack/react-table':
         specifier: 'catalog:'
         version: 8.21.3(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@tiptap/core':
+        specifier: 'catalog:'
+        version: 2.26.3(@tiptap/pm@2.26.1)
+      '@tiptap/pm':
+        specifier: 'catalog:'
+        version: 2.26.1
       axios:
         specifier: 1.18.1
         version: 1.18.1
@@ -2021,6 +2030,9 @@ importers:
       '@types/ws':
         specifier: 'catalog:'
         version: 8.18.1
+      playwright-core:
+        specifier: 'catalog:'
+        version: 1.65.2
       typescript:
         specifier: 5.8.3
         version: 5.8.3
@@ -8458,6 +8470,11 @@ packages:
 
   pkg-types@2.3.0:
     resolution: {integrity: sha512-SIqCzDRg0s9npO5XQ3tNZioRY1uK06lA41ynBC1YmFTmnY6FjUjVt6s4LoADmwoig1qqD0oK8h1p/8mlMx8Oig==}
+
+  playwright-core@1.65.2:
+    resolution: {integrity: sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   popper.js@1.16.1:
     resolution: {integrity: sha512-Wb4p1J4zyFTbM+u6WuO4XstYx4Ky9Cewe4DWrel7B0w6VVICvPwdOpotjzcf6eD8TsckVnIMNONQyPIUFOUbCQ==}
@@ -16671,6 +16688,8 @@ snapshots:
       confbox: 0.2.4
       exsolve: 1.0.8
       pathe: 2.0.3
+
+  playwright-core@1.65.2: {}
 
   popper.js@1.16.1: {}
 

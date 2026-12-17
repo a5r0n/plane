@@ -1,0 +1,92 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+export type TEntry = {
+  id: string;
+  address: string;
+  key: string;
+  kind: string;
+  section: string;
+  body: string;
+  reason: string;
+  status: "active" | "superseded" | "retired";
+  superseded_by: string | null;
+  confirmed: boolean;
+  from: { item: string | null; comment: string | null; step: string | null; source: string };
+  overrides: string | null;
+  source?: { target: string };
+};
+
+export type TDoc = {
+  address: string;
+  kind: string;
+  title: string;
+  summary: string;
+  status: string;
+  sections: string[];
+  entries: TEntry[];
+};
+
+export type TOperation = {
+  op: string;
+  before: Record<string, unknown> | null;
+  touches: string[];
+  [field: string]: unknown;
+};
+
+export type TRevision = {
+  id: string;
+  address: string;
+  status: "proposed" | "applied" | "rejected";
+  level: number | null;
+  waits_on: "owner" | "review" | null;
+  item: string | null;
+  reason: string;
+  operations: TOperation[];
+  challenge: { rule: string | null; why?: string; alternative?: string; improves?: string } | null;
+  cause: { item: string; comment: string | null; step: string | null; quote: string } | null;
+  proposed_by: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  note: string;
+  created_at: string;
+};
+
+export type TProposal = TRevision & { can_decide: boolean };
+export type TWaiting = { total: number; results: TProposal[] };
+export type TInbox = { owner: TWaiting; review: TWaiting };
+
+export type TFeatureRow = {
+  address: string;
+  slug: string;
+  name: string;
+  status: string;
+  parent: string | null;
+  summary: string;
+};
+export type TDocRow = { address: string; kind: string; title: string; summary: string; status: string };
+
+export type TIndex = {
+  owner: boolean;
+  waiting: { owner: number; review: number };
+  product: Omit<TDoc, "title"> | null;
+  features: TFeatureRow[];
+  docs: TDocRow[];
+};
+
+export type TPolicyRule = { id: string; text: string; level?: number };
+export type TPage = {
+  address: string;
+  owner: boolean;
+  doc?: TDoc;
+  entry?: TEntry | null;
+  items?: { item: string; name: string; state: string | null }[] | null;
+  levels?: { policy: { merge: TPolicyRule[]; knowledge: TPolicyRule[]; reviewers: string[] } };
+  file?: { repo: string; path: string; url: string | null };
+};
+
+export type TRevisionPage = { results: TRevision[]; next_cursor: string; next_page_results: boolean };
+export type TDecision = { decision: "accept" } | { decision: "reject"; note: string };
