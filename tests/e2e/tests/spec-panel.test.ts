@@ -7,7 +7,7 @@
 /* oxlint-disable no-await-in-loop -- one page, one state at a time */
 import type { Page } from "playwright-core";
 import { beforeAll, describe, expect, inject, it } from "vitest";
-import { PHONE, sidewaysOverflow, useBrowser } from "../src/browser";
+import { PHONE, useBrowser } from "../src/browser";
 import { ApiClient, BrowserSession } from "../src/plane";
 import { createWorkspace, type Workspace } from "../src/workspace";
 
@@ -53,6 +53,18 @@ const controls = (page: Page) =>
       .filter((box) => box.width > 0 && box.height > 0);
   }, SELECTOR);
 
+/** The panel's boxes, and the page itself, that scroll or cut off sideways; Plane's own rows around it may. */
+const overflow = (page: Page) =>
+  panelOf(page).evaluate((root) =>
+    [document.documentElement, root, ...root.querySelectorAll("*")]
+      .filter((el) => {
+        const style = getComputedStyle(el);
+        const clips = el === document.documentElement || style.overflowX !== "visible";
+        return clips && style.textOverflow !== "ellipsis" && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1;
+      })
+      .map((el) => `${el.tagName}.${el.className} ${el.scrollWidth} > ${el.clientWidth}`)
+  );
+
 const seen: Box[] = [];
 
 /** In this state: nothing in the panel under 44px either way, and nothing on the page scrolling sideways. */
@@ -63,7 +75,7 @@ const measure = async (page: Page, state: string) => {
     boxes.filter((box) => box.width < 44 || box.height < 44),
     state
   ).toEqual([]);
-  expect(await sidewaysOverflow(page), state).toEqual([]);
+  expect(await overflow(page), state).toEqual([]);
   seen.push(...boxes);
 };
 
