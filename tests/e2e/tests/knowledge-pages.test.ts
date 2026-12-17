@@ -174,12 +174,15 @@ describe("the owner answers from the inbox", () => {
     const repo = { op: "repo", kind: "system", add_projects: ["E2E"] };
     const proposed = await propose("repo:cluster/profile", "It runs everything.", repo, fact);
     expect(proposed).toMatchObject({ status: "proposed", waits_on: "owner" });
+    const profile = () => owner.call<{ anchor: object }>("GET", "knowledge/docs/?address=repo:cluster/profile");
     await expect(entryAt(first)).rejects.toThrow(/404 /);
+    await expect(profile()).rejects.toThrow(/404 /);
 
     const page = await open(cookie, inbox());
     await card(page, fact.body).getByRole("button", { name: "Accept" }).click();
     await card(page, fact.body).waitFor({ state: "detached" });
 
+    expect((await profile()).anchor).toMatchObject({ kind: "system", github: "", projects: ["E2E"] });
     expect(await entryAt(first)).toMatchObject({ body: fact.body, confirmed: true });
     await page.goto(path(first));
     await expectOpened(page, first);

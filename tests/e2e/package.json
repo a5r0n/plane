@@ -18,7 +18,7 @@
     "@plane/typescript-config": "workspace:*",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
-    "playwright-core": "1.65.2",
+    "playwright-core": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:",
     "ws": "catalog:",
