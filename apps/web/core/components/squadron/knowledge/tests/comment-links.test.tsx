@@ -78,6 +78,17 @@ describe("addresses in an item comment", () => {
     expect(router.state.location.pathname).toBe("/acme/browse/EP-1/");
   });
 
+  it("keeps its hover from the preview of a link around it", async () => {
+    const { container } = show('<p><a href="https://x.example/">see charter#R1</a></p>');
+    await waitFor(() => expect(container.querySelector("a.squadron-address")).toBeTruthy());
+    const hovered = vi.fn();
+    container.addEventListener("mouseover", hovered);
+    fireEvent.mouseOver(container.querySelector("a.squadron-address") as Element);
+    expect(hovered).not.toHaveBeenCalled();
+    fireEvent.mouseOver(screen.getByText("see"));
+    expect(hovered).toHaveBeenCalled();
+  });
+
   it("links nothing else", async () => {
     const { container } = show("<p>the charter, EP-12, and https://x.example/charter#R1</p>");
     await screen.findByText(/the charter/);

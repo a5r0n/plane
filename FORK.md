@@ -1075,11 +1075,31 @@ lists those that stand.
 spec, else one with no item in each project the doc reaches, archived ones aside. `new_value` holds
 the revision's id and the addresses it touched, never the text.
 
+**In the web app** (`components/squadron/knowledge/`). Three pages, read from session-only routes in
+`browse.py`, which follow the same access rules:
+
+- `/<slug>/projects/<id>/knowledge/`, the Knowledge entry in the project sidebar: the product doc, the feature
+  tree, then the charter, profiles, active designs and references. Specs, and docs that are settled or retired,
+  aren't listed. Read from `knowledge/index/?project=<id>`.
+- `/<slug>/knowledge/?address=<any address>` opens every form. It marks the entry named and scrolls to it, also
+  one that was replaced (with a link to its successor) or retired. An owner account sees Confirm on each
+  unconfirmed entry. Below are the doc's revisions, and on a feature the open items changing it. `levels` shows
+  the policy, and a file links to GitHub. Read from `knowledge/page/?address=`.
+- `/<slug>/knowledge/inbox/`: what waits on the owner, then what waits on a review, newest first and at most 100
+  of each. Accept and Reject show only to an account that may decide that one; the decide route still checks.
+  Read from `knowledge/inbox/`. The push opens this path, so `INBOX` in `notify.py` and the web route change together.
+
+Addresses in entries, inbox cards and item comments are links to the address page. In running text that takes an
+entry's address or a doc's; a bare `charter` or `levels` stays text. In a comment the link is drawn by an editor
+decoration (`comment-links.ts`) and the stored text doesn't change, because citations and local marks compare it.
+`addresses.ts` repeats the running-text part of `addresses.py`; both are tested against
+`ext/tests/address_samples.json`, so add a new form there too.
+
 ## Images
 
 `.github/workflows/squadron-images.yml` builds `backend`, `frontend`, `admin`, `space` and `live`
 for amd64. PRs to `squadron` only build, and skip while draft (marking one ready builds it); there
-the E2E job builds `backend` and `live`. Pushes publish to `ghcr.io/a5r0n/plane/<image>`:
+the E2E job builds `backend`, `live` and `frontend`. Pushes publish to `ghcr.io/a5r0n/plane/<image>`:
 
 - a push to `squadron` as `squadron` and `sha-<short>`;
 - a release tag as that same tag and `sha-<short>`.
@@ -1127,9 +1147,9 @@ compose file) can fail others.
 ## E2E
 
 The `E2E` job in `squadron-images.yml` brings up `docker-compose-e2e.yml` on every non-draft
-PR to `squadron` from the images it just built (db, valkey, rabbitmq, api, live,
+PR to `squadron` from the images it just built (db, valkey, rabbitmq, api, live, the web app,
 a GitHub worker; the db on tmpfs, migrations once) and runs the TypeScript suite in `tests/e2e`. It skips the stack, but still
-builds, when a PR touches none of `apps/api`, `apps/live`, `packages`, `tests/e2e`, the compose
+builds, when a PR touches none of `apps/api`, `apps/live`, `apps/web`, `packages`, `tests/e2e`, the compose
 file, the lockfile or the workflow.
 
 The suite sets the stack up over HTTP as a new user would (instance admin, sign-in, workspace,
@@ -1160,6 +1180,10 @@ API token, project), then checks cross-service flows:
   Then the foldback list of an item created already started: the owner's comment is on it until an agent's
   revision cites it. A step with `wait: foldback` finishes at once on an empty list, and else when the last answer is
   marked. The stack's worker writes no state history; pytest covers that.
+- `tests/knowledge-pages.test.ts`: the knowledge pages in a real browser, in a workspace of its own. Every form of
+  entry address but `group:` (nothing creates one over the API; component tests cover it) is tapped in a doc page,
+  an inbox card and an item comment, and opens its entry, in view. The owner accepts two proposals and rejects
+  one, then accepts an agent's system repo. The four pages fit a phone's width.
 - `tests/activity-feed.test.ts`: the workspace feed: a new reader, ack then an empty wait, a step
   waking a held request, and a plain request served while more feed requests are held than there
   are workers.
@@ -1168,16 +1192,23 @@ The stack's one celery worker (`tests/e2e/worker/github_worker.py`) runs only Gi
 other task does nothing. It reads which project the repo `e2e/app` belongs to from a file setup writes.
 
 Add a flow as a new `tests/<area>.test.ts`; `inject("stack")` gives it the user, workspace,
-project and API key. To run it locally (needs Node, pnpm and `uv`):
+project and API key. The files run side by side in that workspace: one whose flows need an empty workspace makes
+its own with `createWorkspace`.
+
+**In a browser.** `useBrowser()` (`src/browser.ts`) opens the web app signed in, at desktop or `PHONE` size, in the
+Chromium that `playwright-core` pins. A small proxy puts the web app and the API on one origin. A browser test is slow, so
+keep it for flows that need the real page, and cover the rest in the web app's component tests or over HTTP.
+
+To run it locally (needs Node, pnpm and `uv`):
 
 ```bash
 docker compose -f docker-compose-e2e.yml up -d --build --wait
-pnpm install && pnpm --filter @plane/e2e test
+pnpm install && pnpm --filter @plane/e2e browser && pnpm --filter @plane/e2e test
 docker compose -f docker-compose-e2e.yml down
 ```
 
-`E2E_API_PORT` and `E2E_LIVE_PORT` move the published ports (18000, 13100); point the suite at
-them with `E2E_API_URL` and `E2E_LIVE_URL`.
+`E2E_API_PORT`, `E2E_LIVE_PORT` and `E2E_WEB_PORT` move the published ports (18000, 13100, 13000); point the suite
+at them with `E2E_API_URL`, `E2E_LIVE_URL` and `E2E_WEB_URL`.
 
 ## Migrations
 

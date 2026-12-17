@@ -5,11 +5,19 @@
  */
 
 export const API_URL = process.env.E2E_API_URL ?? "http://127.0.0.1:18000";
+/** The web app, with the API on the same origin. */
+export const WEB_URL = process.env.E2E_WEB_URL ?? "http://127.0.0.1:13000";
 export const LIVE_URL = process.env.E2E_LIVE_URL ?? "http://127.0.0.1:13100";
 
 /** A browser-like session: keeps cookies and sends the CSRF token Django asks for. */
 export class BrowserSession {
-  private readonly cookies = new Map<string, string>();
+  private readonly cookies: Map<string, string>;
+
+  /** `cookieHeader` carries on a session signed in elsewhere. */
+  constructor(cookieHeader = "") {
+    const pairs = cookieHeader.split("; ").filter(Boolean);
+    this.cookies = new Map(pairs.map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]));
+  }
 
   get cookieHeader(): string {
     return [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; ");

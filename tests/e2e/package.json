@@ -6,6 +6,7 @@
   "license": "AGPL-3.0",
   "type": "module",
   "scripts": {
+    "browser": "playwright-core install --with-deps --only-shell chromium",
     "test": "vitest run",
     "check:types": "tsc --noEmit",
     "check:lint": "oxlint .",
@@ -17,6 +18,7 @@
     "@plane/typescript-config": "workspace:*",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
+    "playwright-core": "1.65.2",
     "typescript": "catalog:",
     "vitest": "catalog:",
     "ws": "catalog:",

@@ -52,6 +52,11 @@ export const addressLinks = (slug: string, open: (path: string) => void) =>
           },
           handleClick: (_view, _pos, event) => !!linkOf(event),
           handleDOMEvents: {
+            mouseover: (_view, event) => {
+              // else the editor's preview of a link around the address opens over it
+              if (linkOf(event)) event.stopPropagation();
+              return false;
+            },
             click: (_view, event) => {
               const link = linkOf(event);
               // a modified click is the browser's: a new tab or window
