@@ -13,7 +13,12 @@ const rows = vi.hoisted(() => ({}) as Record<string, object>);
 const api = vi.hoisted(() => ({ revision: vi.fn() }));
 
 vi.mock("@/components/issues/issue-detail/issue-activity/activity/actions/helpers/activity-block", () => ({
-  IssueActivityBlockComponent: ({ children }: { children: ReactNode }) => <div data-testid="row">{children}</div>,
+  IssueActivityBlockComponent: ({ children, icon }: { children: ReactNode; icon: ReactNode }) => (
+    <div data-testid="row">
+      <i data-testid="icon">{icon}</i>
+      {children}
+    </div>
+  ),
 }));
 vi.mock("@/hooks/store/use-issue-detail", () => ({
   useIssueDetail: () => ({ activity: { getActivityById: (id: string) => rows[id] }, comment: {} }),
@@ -46,6 +51,7 @@ describe("a knowledge row in the item's activity", () => {
     await waitFor(() => expect(row.textContent).toBe("changed EP-1/spec: The owner asked for phone width."));
     expect(api.revision).toHaveBeenCalledWith("acme", "r7");
     expect(screen.getByRole("link", { name: "EP-1/spec" })).toBeTruthy();
+    expect(screen.getByTestId("icon").querySelector(".lucide-book-open")).toBeTruthy();
   });
 
   it("still names the doc when the revision can't be read", async () => {
@@ -65,5 +71,6 @@ describe("a knowledge row in the item's activity", () => {
     rows.b = { field: "blocked_by", verb: "updated", comment: "added a block on its step Build: waits on EP-2" };
     renderAt("/acme/browse/EP-1/", <IssueActivityItem activityId="b" ends={undefined} />);
     expect((await screen.findByTestId("row")).textContent).toBe("added a block on its step Build: waits on EP-2");
+    expect(screen.getByTestId("icon").querySelector(".lucide-book-open")).toBeNull(); // the block's own renderer
   });
 });

@@ -91,6 +91,15 @@ def test_an_agents_finish_of_an_approval_is_not_the_owners(team, item, path):
     assert baseline["by_you"] is True
 
 
+def test_an_agent_recording_the_owners_approval_records_the_owner(team, item, path):
+    """The owner approved in a comment, and an agent finished the owner's step to record it."""
+    revise(item, timezone.now())
+    path.change(team.agent, path.step(team.owner, "Approve plan", detail=SPEC), status="done")
+    baseline = panel(team.owner.user, item)["baseline"]
+    assert (baseline["via"], baseline["by"], baseline["by_owner"]) == ("approval", str(team.owner.user.id), True)
+    assert baseline["by_you"] is True
+
+
 def test_the_start_sets_it_with_nobody_behind_it(team, item, states):  # noqa: F811
     revise(item, timezone.now() - timedelta(minutes=1))
     move(item, states["doing"], timezone.now(), old=states["todo"])

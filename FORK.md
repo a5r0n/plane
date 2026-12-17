@@ -742,8 +742,9 @@ whatever looks the spec up creates it, once the caller is known to read the item
   whoever finishes the step. An `on failed:` line can't name it (400). An item's start then leaves them alone. If an approval came first and recorded nothing,
   the start sets `baseline`, which keeps the spec from being free to edit, but leaves `baselined_at` null.
 - **What set it.** `baselined_via` says which of these set the baseline: `approval`, `start`, or `import` (the
-  spec import of a started item). `baselined_by` is whoever finished the approving step, or null for the
-  others and for a finish set off by a wait. Both are null on a baseline from before they existed.
+  spec import of a started item). `baselined_by` is whose approval it was: the step's actor when that's an
+  owner (also when an agent finished it to record what the owner said), else whoever finished it. It is null for
+  the others and for a finish set off by a wait. Both are null on a baseline from before they existed.
 - **Closing.** A spec is `closed` while its item's state is completed or cancelled. It leaves the lists
   above, but opens by address, with `fields=spec` and in item search. Reopening the item makes it a
   `draft` again with the baseline it had.

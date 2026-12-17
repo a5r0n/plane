@@ -36,7 +36,7 @@ def agree(ctx, design):
         return
     specs.ensure([ctx.issue])
     at = max(timezone.now(), ctx.step.finished_at or timezone.now())  # never before the finish it answers
-    by = None if _by_wait(ctx) else ctx.actor_id
+    by = None if _by_wait(ctx) else _approver(ctx)
     _record(ctx.issue, SPEC, at, by)
     if not design:
         return
@@ -58,6 +58,13 @@ def _record(issue, kind, at, by):
     if doc is not None:
         specs.baseline(doc, at, Doc.Via.APPROVAL, by)
     return doc
+
+
+def _approver(ctx):
+    """Whose approval it was: an owner's own step is theirs, also when an agent records an approval they gave in a
+    comment; any other step is its finisher's."""
+    actor = ctx.step.actor_id
+    return actor if actor and identities.is_owner(actor) else ctx.actor_id
 
 
 def _owners_act(ctx):
