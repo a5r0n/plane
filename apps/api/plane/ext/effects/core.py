@@ -30,7 +30,7 @@ __all__ = ["EffectError"]
 def _plugin_of(token):
     name, eq, _ = token.partition("=")
     plugin = PLUGINS.get(name)
-    return plugin if plugin is not None and bool(eq) == plugin.takes_value else None
+    return plugin if plugin is not None and plugin.takes_value in (bool(eq), None) else None  # None: either way
 
 
 def _effect_shaped(text):
@@ -44,7 +44,8 @@ def parse_effects(text):
     for token in text.split():
         plugin = _plugin_of(token)
         if plugin is not None:
-            out.append([plugin.name, token.partition("=")[2] if plugin.takes_value else None])
+            _, eq, value = token.partition("=")
+            out.append([plugin.name, value if eq else None])
         elif out and out[-1][1] is not None:
             out[-1][1] += " " + token
         else:

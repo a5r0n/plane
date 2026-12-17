@@ -15,6 +15,7 @@ from plane.ext.knowledge.operations import RevisionError
 from plane.ext.knowledge.revisions import find_item
 from plane.ext.knowledge.views import KnowledgeBase, _error, entry_data
 from plane.ext.session import Session
+from plane.ext.waits.foldback import recheck
 
 
 def _name(issue):
@@ -152,6 +153,7 @@ class LocalMarkEndpoint(KnowledgeBase):
         text = said.comment.comment_html if said.comment else said.step.note
         values = {"issue": said.issue, "text": text, "marked_by": request.user}
         mark, _ = LocalMark.objects.update_or_create(**place, defaults=values)
+        recheck(said.issue.workspace_id, request.user.id)
         return Response(self.row(mark))
 
 

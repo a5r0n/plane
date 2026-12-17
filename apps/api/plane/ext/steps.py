@@ -211,6 +211,7 @@ def mark_steps(response):
 def apply_fields(step, data):
     if data.get("status", step.status) != step.status:
         step.result = None  # it belongs to the finish it came from
+        step.finished_at = None if data["status"] == WorkItemStep.Status.PENDING else timezone.now()
     for field, value in data.items():
         if field == "actor":
             step.actor_id = value

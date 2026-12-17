@@ -110,30 +110,26 @@ def shown(row, reader, readable):
 
 
 def _starts(found):
-    """From the first move into a started state. No later baseline moves it."""
+    """From the first move into a started state. A baseline says nothing here: an approval may come before the start."""
     moves = defaultdict(list)
     rows = IssueActivity.objects.filter(issue__in=found, field="state").order_by("epoch", "created_at")
     for row in rows.only("issue_id", "old_identifier", "new_identifier", "epoch", "created_at"):
         moves[row.issue_id].append(row)
     ids = {pk for rows in moves.values() for row in rows for pk in (row.old_identifier, row.new_identifier)}
     groups = specs._groups(ids)
-    docs = Doc.objects.filter(kind=Doc.Kind.SPEC, issue__in=found, baselined_at__isnull=False)
-    baselined = dict(docs.values_list("issue_id", "baselined_at"))
 
     def started(state_id):
         return state_id is not None and groups.get(state_id, specs.STARTED) == specs.STARTED  # a state that's gone too
 
     for pk, one in found.items():
         state = one.item.state
-        one.started = pk in baselined or (state is not None and state.group == specs.STARTED)
+        one.started = state is not None and state.group == specs.STARTED
         for row in moves[pk]:
             if started(row.old_identifier):  # it had started before the first move we know of
                 one.started = True
                 break
             if started(row.new_identifier):
                 one.started, one.since = True, specs._moved_at(row)
-                if pk in baselined:
-                    one.since = min(one.since, baselined[pk])
                 break
 
 

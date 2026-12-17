@@ -5,6 +5,7 @@
 """`fields=foldback`: what each part lists, and the only ways a row leaves it."""
 
 from datetime import timedelta
+from unittest import mock
 
 import pytest
 from django.db import connection
@@ -15,7 +16,7 @@ from django.utils import timezone
 
 from plane.bgtasks.deletion_task import hard_delete
 from plane.bgtasks.issue_activities_task import issue_activity
-from plane.db.models import DeployBoard, Issue, IssueActivity, IssueComment, ProjectMember, State
+from plane.db.models import DeployBoard, Issue, IssueActivity, IssueComment, IssueRelation, ProjectMember, State
 from plane.ext.knowledge import foldback, specs
 from plane.ext.knowledge.models import (
     Doc,
@@ -27,6 +28,7 @@ from plane.ext.knowledge.models import (
     Repo,
     Revision,
 )
+from plane.ext.models import WorkItemStep
 from plane.ext.steps import write_step
 from plane.ext.tests.conftest import make_issue
 from plane.ext.tests.helpers import results
@@ -45,7 +47,7 @@ from plane.ext.tests.test_knowledge_revisions import (
     say,
     team,
 )
-from plane.ext.tests.test_knowledge_specs import move
+from plane.ext.tests.test_knowledge_specs import move, tell
 
 pytestmark = pytest.mark.django_db
 
@@ -155,7 +157,6 @@ def test_a_purged_state_counts_as_started(team, item, states, say):
     move(item, states["todo"], timezone.now() + timedelta(minutes=1))
     move(item, states["done"], timezone.now() + timedelta(minutes=2))
     State.all_state_objects.filter(pk=states["doing"].pk).delete()
-    Doc.objects.filter(issue=item).update(baseline=None, baselined_at=None)  # which would say it started too
     assert texts(team.agent, item) == [WORDS]
 
 
@@ -774,3 +775,154 @@ def test_a_page_takes_the_same_queries_whatever_its_size(team, item, feature, id
         write(workspace, "design", issue=more)
     many, second = count()
     assert (few, many) == (1, 7) and first == second
+
+
+# a step that waits for the list to be empty
+
+
+@pytest.fixture
+def commits(django_capture_on_commit_callbacks):
+    return lambda: django_capture_on_commit_callbacks(execute=True)
+
+
+@pytest.fixture
+def waiting(item):
+    """Its step, put there without a word to the wait, as if it had looked and found something left."""
+    step = WorkItemStep.objects.create(
+        issue=item, project=item.project, workspace=item.workspace, title="Fold back", detail="wait: foldback"
+    )
+
+    def status():
+        step.refresh_from_db()
+        assert (step.status == "done") is foldback.is_empty(item.pk)
+        return step.status
+
+    return status
+
+
+def test_it_is_done_at_once_when_nothing_is_left(team, item):
+    kind = "work-items" if team.route == "v1" else "issues"
+    url = f"{team.agent.root}workspaces/{team.agent.slug}/projects/{item.project_id}/{kind}/{item.pk}/steps/"
+    body = {"title": "Fold back", "detail": "wait: foldback"}
+    assert team.agent.client.post(url, body, format="json").status_code == 201
+    step = WorkItemStep.objects.get()
+    tell(item, timezone.now(), field="step")  # its row, which the activity task writes
+    step.refresh_from_db()
+    assert (step.status, step.note) == ("done", "nothing left to fold back")
+
+
+def test_a_revision_citing_the_words_finishes_it(team, item, say, waiting, commits):
+    said = say(team.owner, item, WORDS)
+    with commits():
+        say(team.agent, item, "Noted.")
+    assert waiting() == "pending"
+    with commits():
+        ok(team.agent.propose("charter", FACT, cause=caused(said)), "applied")
+    assert waiting() == "done"
+
+
+def test_a_waiting_revision_finishes_it(team, item, say, waiting, commits):
+    said = say(team.owner, item, WORDS)
+    team.path.unlink()
+    with commits():
+        ok(team.agent.propose("charter", FACT, cause=caused(said)))
+        team.configure()
+    assert waiting() == "done"
+
+
+def test_a_local_mark_finishes_it(team, item, say, waiting, commits):
+    say(team.owner, item, WORDS)
+    (row,) = read(team.agent, item)["answers"]
+    with commits():
+        mark(team.agent, item, row)
+    assert waiting() == "done"
+
+
+def test_the_last_source_mark_finishes_it(team, item, feature, waiting, commits):
+    first, second = read(team.agent, item)["sources"]
+    with commits():
+        mark(team.agent, item, first)
+    assert waiting() == "pending"
+    with commits():
+        mark(team.agent, item, second)
+    assert waiting() == "done"
+
+
+def test_a_label_finishes_it(team, item, feature, waiting, commits):
+    for name in ("web", "sdk"):
+        put_label(item, f"repo:{name}")
+    with commits():
+        tell(item, timezone.now(), field="labels")
+    assert waiting() == "done"
+
+
+def test_a_deleted_comment_finishes_it(team, item, say, waiting, commits):
+    said = say(team.owner, item, WORDS)
+    assert team.owner.client.delete(comment_url(team.owner, said)).status_code == 204
+    with commits():
+        tell(item, timezone.now(), field="comment", verb="deleted")
+    assert waiting() == "done"
+
+
+@pytest.mark.parametrize("how", ["proposed", "accepted"])
+def test_settling_the_design_finishes_it(team, item, idea, waiting, commits, how):
+    Doc.objects.filter(kind="design", issue=idea).update(status="building")
+    address, settle = f"{key(idea)}/design", {"op": "doc", "status": "settled"}
+    if how == "proposed":
+        with commits():
+            ok(team.agent.propose(address, settle))
+    else:
+        pk = ok(team.agent.propose(address, settle))["id"]
+        with commits():
+            team.owner.accept(pk)
+    assert waiting() == "done"
+
+
+@pytest.mark.parametrize("how", ["linked", "unlinked", "reopened"])
+def test_another_implementer_finishes_it(team, item, idea, project, states, waiting, commits, how):
+    """The row lands on the other item, which then holds the design."""
+    other = make_issue(project, "Other", state=states["done" if how == "reopened" else "doing"])
+    if how == "unlinked":
+        IssueRelation.objects.filter(issue=idea, related_issue=item).delete()
+    else:
+        relate(idea, other, "implemented_by")
+    with commits():
+        if how == "reopened":
+            move(other, states["doing"], timezone.now())
+        elif how == "linked":
+            tell(other, timezone.now(), field="implements", new_identifier=idea.pk)
+        else:
+            tell(idea, timezone.now(), verb="deleted", field="implemented_by", old_identifier=item.pk)
+    assert waiting() == "done"
+
+
+def test_one_failing_item_does_not_stop_the_others(team, item, project, states, waiting, commits):
+    other = make_issue(project, "Other", state=states["doing"])
+    WorkItemStep.objects.create(
+        issue=other, project=project, workspace=project.workspace, title="Fold back", detail="wait: foldback"
+    )
+    real = foldback.is_empty
+
+    def broken(pk):
+        if pk == other.pk:
+            raise RuntimeError("broken")
+        return real(pk)
+
+    with mock.patch.object(foldback, "is_empty", broken), commits():
+        tell(item, timezone.now(), field="comment")
+    assert waiting() == "done"
+    assert WorkItemStep.objects.get(issue=other).status == "pending"
+
+
+def test_an_approval_is_no_start(team, normal, say, path):
+    """Nor does it end the owner's say: a baseline recorded before the first start lists no words from then on."""
+    path.change(team.owner, path.step(team.owner, "Approve plan", detail="on done: baseline"), status="done")
+    assert Doc.objects.get(kind="spec", issue=normal).baseline is not None
+    say(team.owner, normal, WORDS)
+    assert read(team.agent, normal)["since"] is None and texts(team.agent, normal) == []
+
+
+def test_a_new_approval_keeps_the_words_listed(team, item, say, path):
+    say(team.owner, item, WORDS)
+    path.change(team.owner, path.step(team.owner, "Approve plan", detail="on done: baseline"), status="done")
+    assert texts(team.agent, item) == [WORDS]

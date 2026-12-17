@@ -12,7 +12,7 @@ const MACHINE_LINES = [
   /^[ \t]*actions[ \t]*:/,
   /^[ \t]*kind:[ \t]*[\w-]+[ \t]*$/i,
   /^[ \t]*wait:[ \t]*[\w-]+([ \t]+[\w-]+=\S+)*[ \t]*$/,
-  /^[ \t]*wait:[ \t]*(ci|children)([ \t]+[\w-]+=\S+)*[ \t]*$/i,
+  /^[ \t]*wait:[ \t]*(ci|children|foldback)([ \t]+[\w-]+=\S+)*[ \t]*$/i,
 ];
 const WAIT = /^[ \t]*wait:[ \t]*([\w-]+)((?:[ \t]+[\w-]+=\S+)*)[ \t]*$/i;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -33,6 +33,7 @@ const waitLine = (detail: string): string | undefined => {
   const [, type, params] = line?.match(WAIT) ?? [];
   if (!type) return undefined;
   if (type.toLowerCase() === "children") return "Finishes by itself when everything it waits on is closed.";
+  if (type.toLowerCase() === "foldback") return "Finishes by itself when nothing is left to fold back.";
   const pr = params.match(/[ \t]pr=(\S+)/)?.[1];
   if (type.toLowerCase() === "ci" && pr) return `Finishes by itself when the checks on PR ${pr} pass.`;
   return "Finishes by itself.";
@@ -60,10 +61,18 @@ const phrase = (
   const { assign, state } = last;
   const name = assign && who(assign);
   const parts: string[] = [];
+  const baselines = effects.filter((effect) => effect.effect === "baseline");
+  if (baselines.length > 0) {
+    const docs = baselines.some((effect) => effect.value === "design") ? "the spec and the design" : "the spec";
+    parts.push(`records ${docs} as agreed`);
+  }
+  const it = baselines.length > 0 ? "the item" : "it"; // after "the spec", "it" would be the spec
   if (effects.some((effect) => effect.effect === "comment")) parts.push("posts your note");
-  if (name) parts.push(`${outcome === "failed" ? "sends it back" : "hands it"} to ${name}${state ? `, ${state}` : ""}`);
-  else if (state) parts.push(`sets it to ${state}`);
-  return parts.length > 0 ? parts.join(" and ") : undefined;
+  if (name)
+    parts.push(`${outcome === "failed" ? `sends ${it} back` : `hands ${it}`} to ${name}${state ? `, ${state}` : ""}`);
+  else if (state) parts.push(`sets ${it} to ${state}`);
+  const end = parts.pop();
+  return parts.length > 0 ? `${parts.join(", ")} and ${end}` : end;
 };
 
 /** One quiet line for a step's card: what its buttons do, or what finishes it; undefined when nothing does. */

@@ -42,6 +42,11 @@ AGENT = {"HTTP_X_CLIENT_AGENT": "pilot"}
             [("comment", None), ("state", "In Progress"), ("assign", "previous")],
         ),
         ("assign=Dana Levi comment", [("assign", "Dana Levi"), ("comment", None)]),
+        ("baseline state=In Progress", [("baseline", None), ("state", "In Progress")]),
+        (
+            "state=In Progress baseline=design assign=next",
+            [("state", "In Progress"), ("baseline", "design"), ("assign", "next")],
+        ),
         ("", []),
     ],
 )

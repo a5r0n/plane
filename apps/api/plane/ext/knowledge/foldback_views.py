@@ -21,6 +21,7 @@ from plane.ext.knowledge.revisions import find_item
 from plane.ext.knowledge.scope import address_of_feature
 from plane.ext.knowledge.views import KnowledgeBase, _error
 from plane.ext.session import Session
+from plane.ext.waits.foldback import recheck
 
 URL = re.compile(r"https?://[^\s\x00]+")
 KINDS = ("feature", "source", "note", "purged")
@@ -118,6 +119,7 @@ class FoldbackMarkEndpoint(KnowledgeBase):
             mark, _ = FoldbackMark.objects.update_or_create(issue=item, **found.place, defaults=values)
             if mark.kept_id:
                 KeptComment.objects.filter(pk=mark.kept_id).update(text="")
+            recheck(item.workspace_id, request.user.id)
         return Response(self.row(mark))
 
 

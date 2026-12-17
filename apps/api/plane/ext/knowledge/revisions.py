@@ -19,6 +19,7 @@ from plane.ext.knowledge.models import Entry, Revision
 from plane.ext.knowledge.operations import RevisionError
 from plane.ext.models import ActivityProvenance, WorkItemStep
 from plane.ext.provenance import from_request, record_provenance
+from plane.ext.waits.foldback import recheck
 from plane.utils.exception_logger import log_exception
 
 log = logging.getLogger("plane.ext.knowledge")
@@ -99,7 +100,7 @@ def propose(request, reader, writer, workspace, body):
     decider = request.user.id if identities.is_owner(request.user.id) else None
 
     with transaction.atomic():
-        operations.lock(workspace.pk, address.doc)
+        operations.lock(workspace.pk, address)
         edit = operations.Edit(workspace.pk, address, writer, request.user.id, cause)
         item = named or edit.issue
         if plan is not None:
@@ -162,6 +163,7 @@ def propose(request, reader, writer, workspace, body):
             write_rows(revision, edit, reached, request.user.id, request)
         elif revision.waits_on == "owner":
             notify.waits(revision)
+        recheck(workspace.pk, request.user.id)
     return revision
 
 
@@ -226,7 +228,7 @@ def accept(request, writer, pk, as_owner):
 def _apply(revision, writer, decider, as_owner, actor_id, request=None):
     """Apply a locked revision. False, with its new level kept, when only the owner may now."""
     address = parse(revision.address)
-    operations.lock(revision.workspace_id, address.doc)
+    operations.lock(revision.workspace_id, address)
     asked = [{key: value for key, value in op.items() if key != "result"} for op in revision.operations]
     trial = transaction.savepoint()
     try:
@@ -256,6 +258,7 @@ def _apply(revision, writer, decider, as_owner, actor_id, request=None):
     revision.save(disable_auto_set_user=request is None)
     revision.projects.set(reached)
     write_rows(revision, edit, reached, actor_id, request)
+    recheck(revision.workspace_id, actor_id)
     return True
 
 

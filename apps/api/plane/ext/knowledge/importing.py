@@ -189,7 +189,7 @@ def import_spec(issue, user, dry_run=False):
 
 def _import(report, user):
     address = specs.address_of(report.issue)
-    lock(report.issue.workspace_id, address.doc)
+    lock(report.issue.workspace_id, address)
     issue = Issue.objects.select_related("project", "state", "workspace").select_for_update(of=("self",))
     issue = report.issue = issue.get(pk=report.issue.pk)
     if Entry.objects.filter(doc__kind=Doc.Kind.SPEC, doc__issue=issue).exists():

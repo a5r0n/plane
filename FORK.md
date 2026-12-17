@@ -206,6 +206,8 @@ the webhook, sent as the step's last writer when the row has no actor; then the 
 effects). Step writes answer with the step as it stands after any wait they finished. Two triggers: an activity row is written (the hook runs
 in `record_provenance` and the GitHub webhook's row writer, and a failure there is logged, never
 breaking the write), or a wait step becomes current, when the newest matching row decides at once.
+`wait: foldback` is done once the item's foldback list is empty. Most writes that empty it leave no row on the item, so
+`waits/foldback.py` also looks again, once the write is committed, at every item in the workspace that waits on one.
 A failed wait moves only on a push (back to pending) or on a verdict that decides it, so a manual
 failure stays.
 
@@ -246,7 +248,8 @@ It's null on every other step, and cleared when the step's status changes. For a
 names buttons (`done` or `failed`; `failed` always needs a note), and `on done: ...` / `on failed: ...`
 name effects: `state=<state name>`, `assign=next|previous|<member>` (the actor of the next or previous
 step, passing over skipped steps, or a project member or admin by id or display name, never a guest;
-it replaces the assignees) and `comment` (the note the finishing write set, as a comment: the note a
+it replaces the assignees), `baseline` or `baseline=design` (what was agreed, under Knowledge) and
+`comment` (the note the finishing write set, as a comment: the note a
 PATCH or press sends, or for set-path and waits a note the write changed; a note kept from before is
 never posted). Only lowercase `on done`/`on failed` count; another `on <word>:`
 line is prose unless it reads like effects, then 400. A write with a malformed line, an unknown state or a
@@ -723,6 +726,9 @@ whatever looks the spec up creates it, once the caller is known to read the item
   applied last by then, and `baselined_at` to the time of the move, not the time its row was handled. No
   later move changes either. A spec nobody has written in gets an opening revision with no operations.
   Being created in such a state, or accepted into one from intake, counts as the first move.
+- **Approvals.** The `baseline` effect sets both to the current revision and the time of the finish, each time,
+  whoever finishes the step. An item's start then leaves them alone. If an approval came first and recorded nothing,
+  the start sets `baseline`, which keeps the spec from being free to edit, but leaves `baselined_at` null.
 - **Closing.** A spec is `closed` while its item's state is completed or cancelled. It leaves the lists
   above, but opens by address, with `fields=spec` and in item search. Reopening the item makes it a
   `draft` again with the baseline it had.
@@ -772,17 +778,22 @@ different things get different versions. `&fields=version` answers with it alone
 `issues/<item id>/readiness/`. It is `{"ok", "reasons", "warnings"}`, and each reason or warning is
 `{"code", "text", "address"}`. Within an item no two share both code and address.
 
-| Code                  | Address        | Holds the item when                                                  |
-| --------------------- | -------------- | -------------------------------------------------------------------- |
-| `no_goal`, `no_done`  | null           | its spec has none, by kind or as prose in that section               |
-| `must_hold_no_reason` | the entry's    | an entry in its spec's Must hold section gives no reason             |
-| `no_repo`             | null           | none of its `repo:` labels has a Repo record that serves its project |
-| `unreadable_source`   | entry's or URL | agents can't open a required source in scope, or a link of its own   |
-| `open_question`       | the entry's    | a design in scope has an open question                               |
-| `not_baselined`       | null           | it is in a `started` state and its spec has no baseline              |
-| `no_changes`          | null           | never: it only warns that the item names no feature it changes       |
+| Code                  | Address        | Holds the item when                                                       |
+| --------------------- | -------------- | ------------------------------------------------------------------------- |
+| `no_goal`, `no_done`  | null           | its spec has none, by kind or as prose in that section                    |
+| `must_hold_no_reason` | the entry's    | an entry in its spec's Must hold section gives no reason                  |
+| `no_repo`             | null           | none of its `repo:` labels has a Repo record that serves its project      |
+| `unreadable_source`   | entry's or URL | agents can't open a required source in scope, or a link of its own        |
+| `open_question`       | the entry's    | a design in scope has an open question                                    |
+| `not_baselined`       | null           | it has started and its spec has no baseline, or an approval recorded none |
+| `not_baselined`       | the design's   | an approval of its design recorded none                                   |
+| `no_changes`          | null           | never: it only warns that the item names no feature it changes            |
 
-An item that isn't started can't be `not_baselined`, since starting is what records the baseline. Readiness
+An approval is a done step titled `Approve plan` or `Design session`, with a line `kind: design`, or with `baseline` on
+its `on done:` line. It recorded none when it finished after the doc's `baselined_at`: the item was on hold or closed,
+the effect failed or hit the hop cap, or the step has no such line (`baselines.py`). However many of these hold, the spec gets
+one row. Finishing the step again, with the effect, clears it. A step's finish time is `finished_at`, which no read
+shows; a step finished before it was kept has none and doesn't count. Readiness
 covers only what the caller may read: a question in a design they can't open doesn't show, so whoever
 dispatches on it must be in every project its items build on.
 
@@ -799,7 +810,8 @@ dispatches on it must be in every project its items build on.
 | `designs` | the unsettled design of an idea it implements, while it is the last open item that does so | a revision that settles the design is proposed or applied, or it's not the last one |
 
 - **Since.** The item's first move into a `started` state, from its activity rows. A later baseline never moves
-  it. An item that had started before its first known move counts from its creation. One that never started has
+  it, and one recorded before it starts nothing. An item that had started before its first known move counts from
+  its creation. One that never started has
   no `since` and no answers.
 - **Nothing else clears the owner's words**, except that their own delete of a comment takes it off, and nothing
   of it is kept. Other words put a row back, and so does rejecting the revision. A comment that someone else
@@ -824,7 +836,8 @@ dispatches on it must be in every project its items build on.
 - A design can appear after the item was folded back: the last open implementer lists it only once the others
   are closed. Read the list again right before closing an item.
 
-`foldback.is_empty(item id)` answers for the server, with no reader. These writes can change its answer:
+`foldback.is_empty(item id)` answers for the server, with no reader. These writes can change its answer, and
+`wait: foldback` looks again after each, except those in the last row, which it sees at the next one:
 
 | Write                                                                       | Activity row on the item          |
 | --------------------------------------------------------------------------- | --------------------------------- |
@@ -835,6 +848,12 @@ dispatches on it must be in every project its items build on.
 | an applied revision of any other doc: a feature's sources, a design settled | one with no item, in each project |
 | another implementer closed, reopened, deleted, or its relation changed      | on that item, or on the idea      |
 | the identity config, a Repo record's `github`                               | none, or one with no item         |
+
+**A design's status** (`baselines.py`). `baseline=design` also baselines the design on the item, and takes it from
+`drafting` to `approved`, but only on an owner's own finish: not an agent's, and not a wait's, even one the owner set
+off. Otherwise the design stays as it is and the item is `not_baselined`. An approved design is `building` once an item
+that implements the idea starts, or at once when one has; a drafting one isn't, as that would skip the approval. The
+revision that settles it makes it `settled`, and no later approval changes a settled one.
 
 **Foldback marks** (`FoldbackMark`), at `knowledge/foldback-marks/`. `POST`, from any member who may propose,
 takes `item` (`"KEY-12"`), one of those below, and maybe `url`. `"done": false` takes the mark back, except on
@@ -1118,11 +1137,14 @@ API token, project), then checks cross-service flows:
   and its feed row are there. Setup names the owner in `tests/e2e/.config/step-effects.json`, which
   the compose file mounts into the API. Then an agent's Approve on a step listing three entries confirms
   none of them, and the owner's confirms all three. A new item's spec reads empty, then shows a proposed
-  entry in `fields=spec` and in search; with no celery worker, creating it by the hook, its baseline and
-  its closing are covered in pytest. Next, the context and readiness of an item that implements an idea with a
+  entry in `fields=spec` and in search; with no celery worker, creating it by the hook, its baseline at the start and
+  its closing are covered in pytest. The owner's Approve on a plan baselines a spec that never started, an agent's change
+  to a must hold then waits, and a second Approve records the newer revision. Next, the context and readiness of an
+  item that implements an idea with a
   design, changes a feature and links a page agents can't open; of a feature with no item; and of an ops item.
   Then the foldback list of an item created already started: the owner's comment is on it until an agent's
-  revision cites it. With no worker there is no state history or baseline; pytest covers those.
+  revision cites it. A step with `wait: foldback` finishes at once on an empty list, and else when the last answer is
+  marked. With no worker there is no state history; pytest covers that.
 - `tests/activity-feed.test.ts`: the workspace feed: a new reader, ack then an empty wait, a step
   waking a held request, and a plain request served while more feed requests are held than there
   are workers.
