@@ -5,10 +5,11 @@
  */
 
 import { createHmac } from "node:crypto";
-import { describe, expect, it } from "vitest";
-import { API_URL } from "../src/plane";
+import { describe, expect, inject, it, vi } from "vitest";
+import { REPO } from "../src/global-setup";
+import { API_URL, ApiClient } from "../src/plane";
 
-// The stack sets this secret; no celery worker runs, so the rows themselves are covered in pytest.
+// The stack sets this secret; its one celery worker runs only GitHub deliveries.
 const SECRET = "e2e-github-secret";
 const sign = (body: string, secret = SECRET) => "sha256=" + createHmac("sha256", secret).update(body).digest("hex");
 
@@ -37,5 +38,48 @@ describe("the GitHub webhook endpoint", () => {
 
   it("queues a signed event with 202", async () => {
     expect((await post("pull_request", body, sign(body))).status).toBe(202);
+  });
+});
+
+describe("a step that ends when its PR is merged", () => {
+  const stack = inject("stack");
+  const api = new ApiClient(stack.apiKey, stack.workspaceSlug);
+  const items = `projects/${stack.projectId}/work-items/`;
+  type Step = { id: string; title: string; status: string; note: string; actor: string | null };
+
+  it("finishes the current step on the merge, not on an approval or a merge into another branch", async () => {
+    const number = Date.now(); // a rerun's PR is another one
+    const { id } = await api.call<{ id: string }>("POST", items, { name: "Merge E2E" });
+    await api.call("POST", `${items}${id}/links/`, { url: `https://github.com/${REPO}/pull/${number}` });
+    await api.call("POST", `${items}${id}/steps/set-path/`, {
+      steps: [
+        { title: "merge", actor: stack.userId, detail: `ends: merged pr=${number}\non done: assign=next` },
+        { title: "deploy", actor: stack.userId },
+      ],
+    });
+
+    const pr = { number, head: { sha: "a".repeat(40) }, draft: false };
+    const send = async (event: string, payload: object) => {
+      const sent = JSON.stringify({ repository: { full_name: REPO, default_branch: "main" }, ...payload });
+      expect((await post(event, sent, sign(sent))).status).toBe(202);
+    };
+    const merged = (base: string, sha: string) =>
+      send("pull_request", {
+        action: "closed",
+        pull_request: { ...pr, merged: true, merge_commit_sha: sha, base: { ref: base } },
+      });
+    const approved = { state: "approved", user: { login: "e2e" } };
+    await send("pull_request_review", { action: "submitted", pull_request: pr, review: approved });
+    await merged("stacked", "b".repeat(40));
+    await merged("main", "c".repeat(40));
+
+    // the worker takes them in order, so the note says which one finished the step
+    const read = () => api.call<Step[]>("GET", `${items}${id}/steps/`);
+    await vi.waitFor(async () => expect((await read())[0].status).toBe("done"), { timeout: 30_000, interval: 250 });
+    const [merge, deploy] = await read();
+    expect(merge.note).toBe(`PR https://github.com/${REPO}/pull/${number} merged as ccccccc`);
+    expect([merge.actor, deploy.status]).toEqual([stack.userId, "pending"]);
+    const item = await api.call<{ assignees: string[] }>("GET", `${items}${id}/`);
+    expect(item.assignees).toEqual([stack.userId]);
   });
 });

@@ -329,7 +329,7 @@ describe("an item's foldback list", () => {
 
   it("holds the owner's comment until a revision cites it", async () => {
     const states = await api.call<{ results: { id: string; group: string }[] }>("GET", `${project}states/`);
-    // created started: with no worker in the stack, a move would leave no row to count from
+    // created started: the stack's worker doesn't run that task, so a move would leave no row to count from
     const state = states.results.find((one) => one.group === "started")?.id;
     const item = await api.call<{ id: string }>("POST", `${project}work-items/`, { name: "Fold back", state });
     const path = `${project}work-items/${item.id}/`;

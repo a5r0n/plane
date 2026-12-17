@@ -244,6 +244,18 @@ It's null on every other step, and cleared when the step's status changes. For a
   it closed (Step blocks, below); judged on blocker state changes, relation changes and a blocker's
   deletion.
 
+**Ends lines:** `ends: <type> k=v ...` uses the same engine for a step that stays its actor's: the buttons stay, and
+finishing it by hand works. It's parsed and refused like `wait:`, with its own types (`wait: merged` and `ends: ci`
+get 400); two `ends:` lines, or one beside a `wait:` line, get 400. Only a pending current step is finished, so one
+marked failed stays so until it's set back to pending, and an earlier event then finishes it. The finish's provenance
+is `wait:<type>` too, so it never counts as its actor's act or words.
+
+- `merged pr=<n>`: done when PR number `<n>` lands on its repo's default branch, whoever merged it, with the PR and
+  merge commit in the note. An approval, a close without merging and a merge into another branch do nothing. As with
+  `ci`, two linked repos with the same PR number share it.
+- In the types file, `"line": "ends"` puts a type on this line; it takes only a `done` matcher. In any type's pattern,
+  `{row[key]}` is another value of the same row, and a blank or missing one matches nothing.
+
 **Buttons and outcome effects** (`plane/ext/effects/`): in a step's detail, `actions: Label=outcome[+note], ...`
 names buttons (`done` or `failed`; `failed` always needs a note), and `on done: ...` / `on failed: ...`
 name effects: `state=<state name>`, `assign=next|previous|<member>` (the actor of the next or previous
@@ -278,8 +290,8 @@ before is ignored on its own; the step's other lines still count.
   default, so the defaults do nothing until configured. A bad override file is logged and ignored.
   The same file names the owner and Tower accounts (Knowledge, Identities).
 - Web: the card and an opened row leave out the lines that drive Plane or the agents (`on done`/`on failed`,
-  `actions`, `wait`, `kind`); under the buttons one line says what they do, with names. The editor and the
-  template preview show the whole detail.
+  `actions`, `wait`, `ends`, `kind`); under the buttons one line says what they do, with names, and what
+  finishes the step by itself. The editor and the template preview show the whole detail.
 - Web: on the current step, buttons replace Finish / Failed (Skip stays; Retry stays on a failed
   step); a `note` button opens the note form. After a press, an add, a delete, a reorder, or an
   edit that ends the step (a finish, failure or skip, or a detail that makes it a decided wait) the
@@ -1112,8 +1124,8 @@ compose file) can fail others.
 ## E2E
 
 The `E2E` job in `squadron-images.yml` brings up `docker-compose-e2e.yml` on every non-draft
-PR to `squadron` from the images it just built (db, valkey, rabbitmq, api, live; the db on tmpfs,
-migrations once) and runs the TypeScript suite in `tests/e2e`. It skips the stack, but still
+PR to `squadron` from the images it just built (db, valkey, rabbitmq, api, live,
+a GitHub worker; the db on tmpfs, migrations once) and runs the TypeScript suite in `tests/e2e`. It skips the stack, but still
 builds, when a PR touches none of `apps/api`, `apps/live`, `packages`, `tests/e2e`, the compose
 file, the lockfile or the workflow.
 
@@ -1126,10 +1138,10 @@ API token, project), then checks cross-service flows:
   stdio.
 - `tests/epics.test.ts`: the v1 API refusing an epic in a cycle or module.
 - `tests/activity.test.ts`: the fork's activity routes, their `provenance` key and the provenance
-  recorded on a step row. There's no celery worker in the stack, so comment rows and the
-  provenance the task records are covered in pytest.
-- `tests/github.test.ts`: the GitHub webhook's signature check, ping and queueing; the rows it
-  writes need celery, so pytest covers them.
+  recorded on a step row. The stack's worker doesn't run that task, so comment rows and the
+  provenance it records are covered in pytest.
+- `tests/github.test.ts`: the GitHub webhook's signature check, ping and queueing, and a merge finishing
+  the step whose `ends:` line names its PR.
 - `tests/step-blocks.test.ts`: two items waiting on each other's steps: a loop refused, the waiter
   held Blocked after its first step's effect starts it, then both run through.
 - `tests/knowledge.test.ts`: the knowledge reads with nothing stored: an empty search, a doc that
@@ -1137,17 +1149,20 @@ API token, project), then checks cross-service flows:
   and its feed row are there. Setup names the owner in `tests/e2e/.config/step-effects.json`, which
   the compose file mounts into the API. Then an agent's Approve on a step listing three entries confirms
   none of them, and the owner's confirms all three. A new item's spec reads empty, then shows a proposed
-  entry in `fields=spec` and in search; with no celery worker, creating it by the hook, its baseline at the start and
-  its closing are covered in pytest. The owner's Approve on a plan baselines a spec that never started, an agent's change
-  to a must hold then waits, and a second Approve records the newer revision. Next, the context and readiness of an
-  item that implements an idea with a
+  entry in `fields=spec` and in search; creating it by the hook, its baseline at the start and its closing need tasks
+  the stack's worker doesn't run, so pytest covers them. The owner's Approve on a plan baselines a spec that never
+  started, an agent's change to a must hold then waits, and a second Approve records the newer revision. Next, the
+  context and readiness of an item that implements an idea with a
   design, changes a feature and links a page agents can't open; of a feature with no item; and of an ops item.
   Then the foldback list of an item created already started: the owner's comment is on it until an agent's
   revision cites it. A step with `wait: foldback` finishes at once on an empty list, and else when the last answer is
-  marked. With no worker there is no state history; pytest covers that.
+  marked. The stack's worker writes no state history; pytest covers that.
 - `tests/activity-feed.test.ts`: the workspace feed: a new reader, ack then an empty wait, a step
   waking a held request, and a plain request served while more feed requests are held than there
   are workers.
+
+The stack's one celery worker (`tests/e2e/worker/github_worker.py`) runs only GitHub deliveries; every
+other task does nothing. It reads which project the repo `e2e/app` belongs to from a file setup writes.
 
 Add a flow as a new `tests/<area>.test.ts`; `inject("stack")` gives it the user, workspace,
 project and API key. To run it locally (needs Node, pnpm and `uv`):

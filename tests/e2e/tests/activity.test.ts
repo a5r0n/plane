@@ -15,7 +15,7 @@ type Provenance = { channel: string; session: string; agent: string } | null;
 type Activity = { id: string; field: string | null; provenance: Provenance };
 const client = { "X-Client-Session": "sess-e2e", "X-Client-Agent": "pilot" };
 
-// No celery worker here: comment rows come from the task, which pytest covers; step rows are written inline.
+// No celery worker runs this: comment rows come from the task, which pytest covers; step rows are written inline.
 describe("work item activity on the v1 API", () => {
   let itemId: string;
   const activities = (tail = "") => `${items}${itemId}/activities/${tail}`;

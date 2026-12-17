@@ -129,7 +129,7 @@ describe("wait steps on the v1 API", () => {
     api.call("POST", `${items}${id}/steps/set-path/`, { steps: [{ title: "children", detail: "wait: children" }] });
   const reader = (id: string) => () => api.call<Item>("GET", `${items}${id}/?fields=steps,current_step`);
 
-  // the stack runs no celery worker, so this checks the synchronous trigger: the wait becoming current
+  // the stack's celery worker runs only GitHub deliveries, so this checks the synchronous trigger: the wait becoming current
   it("judges a children wait from the real relations and states when it becomes current", async () => {
     const [open, closed] = [await create("Steps E2E open child"), await create("Steps E2E closed child")];
     await api.call("PATCH", `${items}${closed}/`, { state: await completed() });
