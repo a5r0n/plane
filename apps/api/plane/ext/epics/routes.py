@@ -162,6 +162,10 @@ UNEXERCISED = {
     r"(context|docs|entries|levels|revisions|cited-by|local-marks|foldback-marks)/(<uuid:\w+>/)?$": (
         "needs an address, a search or an item, or holds revisions or the levels policy; lists no work items"
     ),
+    r"^workspaces/<str:slug>/knowledge/index/$": "needs a project; lists docs and features, not work items",
+    r"^workspaces/<str:slug>/knowledge/page/$": (
+        "needs an address; a feature's page lists the open items changing it, epics among them on purpose"
+    ),
     r"^v1/workspaces/<str:slug>/(<drf_format_suffix:format>)?$": "no v1 GET at the workspace root",
     r"/epics/list/$": "takes the work item ids to list",
     r"^public/anchor/<str:anchor>/issues/<uuid:issue_id>/(reactions|votes)/$": "needs a signed-in board user",
