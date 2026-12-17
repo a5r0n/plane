@@ -823,7 +823,9 @@ dispatches on it must be in every project its items build on.
 
 - **Since.** The item's first move into a `started` state, from its activity rows. A later baseline never moves
   it, and one recorded before it starts nothing. An item closed with no move on record counts as started when its spec
-  has a baseline: the row of its move is still on the way. An item that had started before its first known move counts from
+  has a baseline: the row of its move is still on the way. Until that row is written, an item created in a `started` state
+  that never moved lists no answers in two cases, so a `wait: foldback` right after the move can finish too early: a
+  step moves it to a state that is neither started nor closed, or closes it while its spec has no baseline. An item that had started before its first known move counts from
   its creation. One that never started has
   no `since` and no answers.
 - **Nothing else clears the owner's words**, except that their own delete of a comment takes it off, and nothing
