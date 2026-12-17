@@ -84,11 +84,11 @@ const ROLES: Record<TTemplateRole, string> = { owner: "Owner", pilot: "Pilot", w
 export const roleLabel = (actor: string | null): string | undefined =>
   actor && actor in ROLES ? ROLES[actor as TTemplateRole] : undefined;
 
-// The lines that drive a step, matched as the server parses them: lowercase `on` and `actions`, any-case `wait`.
+// The lines that drive a step, matched as the server parses them: lowercase `on` and `actions`, any-case `wait` and `ends`.
 const EFFECT_LINE = /^[ \t]*(on[ \t]+[\w-]+|actions)[ \t]*:/;
-const WAIT_LINE = /^[ \t]*wait:/i;
+const WAIT_LINE = /^[ \t]*(wait|ends):/i;
 
-/** A step detail's buttons, outcome effects and waits, trimmed, in order; prose is left out. */
+/** A step detail's buttons, outcome effects, waits and ends, trimmed, in order; prose is left out. */
 export const drivingLines = (detail: string): string[] =>
   detail
     .split("\n")

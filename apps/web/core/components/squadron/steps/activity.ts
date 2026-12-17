@@ -25,6 +25,8 @@ export type TStepText = {
   session?: string;
   /** Finished by a wait step's event. */
   byWait?: boolean;
+  /** Finished by its PR landing. */
+  byMerge?: boolean;
 };
 
 export const parseSteps = (value?: string | null): TParsed => {
@@ -65,7 +67,8 @@ const describe = (row: TRow): TStepText => {
         const said = note && note !== old.note ? `"${note}"` : undefined;
         return { text: "pressed", title: next.title, note: said, label: agent.slice("button:".length) };
       }
-      const why = agent.startsWith("wait:") ? { byWait: true } : {};
+      const byPlane = agent === "wait:merged" ? { byMerge: true } : { byWait: true };
+      const why = agent.startsWith("wait:") ? byPlane : {};
       if (next.status === "done") return { text: "finished", title: next.title, note, ...why };
       if (next.status === "failed") return { text: "marked failed", title: next.title, note, ...why };
       if (next.status === "skipped") return { text: "skipped", title: next.title, note, ...why };

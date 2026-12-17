@@ -51,7 +51,7 @@ services:
       timeout: 3s
       retries: 30
 
-  # the API queues celery tasks on page writes; no worker consumes them here
+  # the API queues celery tasks; only `github` consumes them
   mq:
     image: rabbitmq:3.13.6-alpine
     environment:
@@ -101,6 +101,24 @@ services:
       interval: 2s
       timeout: 5s
       retries: 60
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      mq:
+        condition: service_healthy
+
+  # runs GitHub deliveries; every other task does nothing, as the suite expects
+  github:
+    image: ${E2E_BACKEND_IMAGE:-plane-e2e/backend:local}
+    environment:
+      <<: *api-env
+      PYTHONPATH: /e2e-worker
+    command: ["celery", "-A", "github_worker", "worker", "--pool", "solo", "--loglevel", "warning"]
+    volumes:
+      - ./tests/e2e/.config:/e2e-config:ro
+      - ./tests/e2e/worker:/e2e-worker:ro
     depends_on:
       migrator:
         condition: service_completed_successfully

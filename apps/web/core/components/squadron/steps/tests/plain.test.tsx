@@ -58,11 +58,13 @@ describe("plainDetail", () => {
     expect(plainDetail("wait: ci pr=33 head=abcdef1")).toBe("");
     expect(plainDetail("Wait: CI pr=33")).toBe("");
     expect(plainDetail("kind: wait-children")).toBe("");
+    expect(plainDetail("Merge it.\nends: merged pr=33")).toBe("Merge it.");
+    expect(plainDetail("Ends: Merged pr=33")).toBe("");
   });
 
   it("keeps prose the server doesn't act on", () => {
     const prose =
-      "on main: run the tests\nOn failed: tell Dana\nWait: for the owner\nWait: tomorrow\nKind: of big\nActions: none";
+      "on main: run the tests\nOn failed: tell Dana\nWait: for the owner\nWait: tomorrow\nEnds: Friday\nKind: of big\nActions: none";
     expect(plainDetail(prose)).toBe(prose);
   });
 });
@@ -89,6 +91,14 @@ describe("effectLine", () => {
     expect(effectLine(current, [current], nameOf)).toBe("Finish sets it to Done.");
   });
 
+  it("says a merge finishes the step, next to what its buttons do", () => {
+    const current = merge({ detail: `${DETAIL}\nends: merged pr=53` });
+    expect(effectLine(current, [current, step({ actor: "w" })], nameOf)).toBe(
+      "Finishes by itself when PR 53 is merged. Approve hands it to Wingman. " +
+        "Request changes posts your note and sends it back to Pilot, In Progress."
+    );
+  });
+
   it("says what finishes a wait, and nothing for a plain step", () => {
     const ci = step({ detail: "Checks.\nwait: ci pr=53 head=abcdef1" });
     expect(effectLine(ci, [ci], nameOf)).toBe("Finishes by itself when the checks on PR 53 pass.");
@@ -107,6 +117,14 @@ describe("the track", () => {
     expect(screen.getAllByText(/Merge the PR\./)).toHaveLength(2);
     expect(container.textContent).toContain("Request changes posts your note and sends it back to Pilot, In Progress.");
     expect(container.textContent).not.toMatch(raw);
+  });
+
+  it("keeps the buttons on a step its PR's merge finishes, without the raw line", () => {
+    const current = merge({ detail: `${DETAIL}\nends: merged pr=53` });
+    const { container } = render(<Track steps={[current]} actorOf={actorOf} handlers={handlers()} narrow />);
+    expect(container.textContent).toContain("Finishes by itself when PR 53 is merged.");
+    expect(container.textContent).not.toContain("ends:");
+    expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
   });
 
   it("keeps the whole detail in the editor and saves it unchanged", async () => {

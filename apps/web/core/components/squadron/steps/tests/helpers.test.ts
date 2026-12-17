@@ -83,12 +83,14 @@ describe("template previews", () => {
       "on done: state=Done",
       "On failed: shout",
       "Wait: children",
+      "ends: merged pr=53",
       "Actions: not parsed",
     ].join("\n");
     expect(drivingLines(detail)).toEqual([
       "actions: Approve=done, Request changes=failed+note",
       "on done: state=Done",
       "Wait: children",
+      "ends: merged pr=53",
     ]);
   });
 });

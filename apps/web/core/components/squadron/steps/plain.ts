@@ -13,8 +13,10 @@ const MACHINE_LINES = [
   /^[ \t]*kind:[ \t]*[\w-]+[ \t]*$/i,
   /^[ \t]*wait:[ \t]*[\w-]+([ \t]+[\w-]+=\S+)*[ \t]*$/,
   /^[ \t]*wait:[ \t]*(ci|children)([ \t]+[\w-]+=\S+)*[ \t]*$/i,
+  /^[ \t]*ends:[ \t]*[\w-]+([ \t]+[\w-]+=\S+)*[ \t]*$/,
+  /^[ \t]*ends:[ \t]*merged([ \t]+[\w-]+=\S+)*[ \t]*$/i,
 ];
-const WAIT = /^[ \t]*wait:[ \t]*([\w-]+)((?:[ \t]+[\w-]+=\S+)*)[ \t]*$/i;
+const WAIT = /^[ \t]*(?:wait|ends):[ \t]*([\w-]+)((?:[ \t]+[\w-]+=\S+)*)[ \t]*$/i;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const isMachine = (line: string) => MACHINE_LINES.some((pattern) => pattern.test(line));
@@ -35,6 +37,7 @@ const waitLine = (detail: string): string | undefined => {
   if (type.toLowerCase() === "children") return "Finishes by itself when everything it waits on is closed.";
   const pr = params.match(/[ \t]pr=(\S+)/)?.[1];
   if (type.toLowerCase() === "ci" && pr) return `Finishes by itself when the checks on PR ${pr} pass.`;
+  if (type.toLowerCase() === "merged" && pr) return `Finishes by itself when PR ${pr} is merged.`;
   return "Finishes by itself.";
 };
 
