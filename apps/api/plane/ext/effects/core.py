@@ -38,7 +38,7 @@ def _effect_shaped(text):
     return bool(re.match(r"^[\w-]+(=|$)", first)) and (_plugin_of(first) is not None or "=" in first)
 
 
-def parse_effects(text):
+def parse_effects(text, outcome="done"):
     """[(name, value or None), ...]; a value runs until the next effect word, so it may hold spaces."""
     out = []
     for token in text.split():
@@ -53,6 +53,8 @@ def parse_effects(text):
     for name, value in out:
         if value is not None and not value.strip():
             raise EffectError(f"{name}= needs a value")
+        if outcome not in PLUGINS[name].outcomes:
+            raise EffectError(f"on {outcome}: takes no {name}")
     return [tuple(pair) for pair in out]
 
 
@@ -101,7 +103,7 @@ def parse(detail, strict=True):
             if _effect_shaped(text):
                 keep(outcome, lambda o=outcome: _unknown_outcome(o))
             continue  # prose such as "on main: run the tests"
-        keep(outcome, lambda t=text: parse_effects(t))
+        keep(outcome, lambda o=outcome, t=text: parse_effects(t, o))
     return found
 
 
@@ -116,7 +118,7 @@ def parse_lines(lines):
         found["actions"] = parse_actions(lines["actions"])
     for outcome in OUTCOMES:
         if f"on {outcome}" in lines:
-            found[outcome] = parse_effects(lines[f"on {outcome}"])
+            found[outcome] = parse_effects(lines[f"on {outcome}"], outcome)
     return found
 
 

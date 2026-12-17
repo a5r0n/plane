@@ -46,6 +46,7 @@ def find_member(project_id, value):
 class State:
     name = "state"
     takes_value = True
+    outcomes = ("done", "failed")
 
     def check(self, value, project_id):
         if find_state(project_id, value) is None:
@@ -68,6 +69,7 @@ class State:
 class Assign:
     name = "assign"
     takes_value = True
+    outcomes = ("done", "failed")
     RELATIVE = {"next": 1, "previous": -1}
 
     def check(self, value, project_id):
@@ -120,6 +122,7 @@ class Assign:
 class Comment:
     name = "comment"
     takes_value = False
+    outcomes = ("done", "failed")
 
     def check(self, value, project_id):
         return None
@@ -151,6 +154,7 @@ class Baseline:
 
     name = "baseline"
     takes_value = None
+    outcomes = ("done",)  # a rejection agrees to nothing
 
     def check(self, value, project_id):
         if value not in (None, "design"):

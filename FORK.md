@@ -207,7 +207,7 @@ effects). Step writes answer with the step as it stands after any wait they fini
 in `record_provenance` and the GitHub webhook's row writer, and a failure there is logged, never
 breaking the write), or a wait step becomes current, when the newest matching row decides at once.
 `wait: foldback` is done once the item's foldback list is empty. Most writes that empty it leave no row on the item, so
-`waits/foldback.py` also looks again, once the write is committed, at every item in the workspace that waits on one.
+`waits/foldback.py` also looks again, once the write is committed, at every item in the workspace whose current step is one.
 A failed wait moves only on a push (back to pending) or on a verdict that decides it, so a manual
 failure stays.
 
@@ -739,7 +739,7 @@ whatever looks the spec up creates it, once the caller is known to read the item
   later move changes either. A spec nobody has written in gets an opening revision with no operations.
   Being created in such a state, or accepted into one from intake, counts as the first move.
 - **Approvals.** The `baseline` effect sets both to the current revision and the time of the finish, each time,
-  whoever finishes the step. An item's start then leaves them alone. If an approval came first and recorded nothing,
+  whoever finishes the step. An `on failed:` line can't name it (400). An item's start then leaves them alone. If an approval came first and recorded nothing,
   the start sets `baseline`, which keeps the spec from being free to edit, but leaves `baselined_at` null.
 - **Closing.** A spec is `closed` while its item's state is completed or cancelled. It leaves the lists
   above, but opens by address, with `fields=spec` and in item search. Reopening the item makes it a
@@ -822,7 +822,8 @@ dispatches on it must be in every project its items build on.
 | `designs` | the unsettled design of an idea it implements, while it is the last open item that does so | a revision that settles the design is proposed or applied, or it's not the last one |
 
 - **Since.** The item's first move into a `started` state, from its activity rows. A later baseline never moves
-  it, and one recorded before it starts nothing. An item that had started before its first known move counts from
+  it, and one recorded before it starts nothing. An item closed with no move on record counts as started when its spec
+  has a baseline: the row of its move is still on the way. An item that had started before its first known move counts from
   its creation. One that never started has
   no `since` and no answers.
 - **Nothing else clears the owner's words**, except that their own delete of a comment takes it off, and nothing
@@ -902,7 +903,7 @@ output lists every open item with what was found, and:
   is the statement's own words from "because" or ", so" on.
 
 The description keeps all its text, under a new first line that points at the spec. An item that has
-already started gets the import as its baseline. An item whose spec has any entry is skipped, so it can
+already started gets the import as its baseline, but one whose approval recorded none stays `not_baselined`. An item whose spec has any entry is skipped, so it can
 run again. Each item is imported whole or not at all. A dry run does the same work and undoes it. It
 writes no activity rows, so nobody is notified.
 

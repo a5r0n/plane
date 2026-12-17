@@ -32,6 +32,8 @@ RELATIONS = ("implemented_by", "implements")
 
 def agree(ctx, design):
     """The `baseline` effect."""
+    if ctx.step.status != WorkItemStep.Status.DONE:
+        return
     specs.ensure([ctx.issue])
     at = max(timezone.now(), ctx.step.finished_at or timezone.now())  # never before the finish it answers
     _record(ctx.issue, SPEC, at)

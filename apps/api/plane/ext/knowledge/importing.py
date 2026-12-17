@@ -18,6 +18,7 @@ from plane.ext.effects.core import CLOSED_GROUPS
 from plane.ext.knowledge import specs
 from plane.ext.knowledge.access import Reader
 from plane.ext.knowledge.causes import Cause
+from plane.ext.knowledge.baselines import missed
 from plane.ext.knowledge.models import MAX_STATEMENT, Doc, Entry, Revision
 from plane.ext.knowledge.operations import Edit, lock
 
@@ -225,7 +226,9 @@ def _import(report, user):
     revision.save(created_by_id=user.pk)
     revision.projects.set([issue.project_id])
     if issue.state and issue.state.group == specs.STARTED:  # it made its first move with an empty spec, or none
-        specs.record(edit.doc, revision, now)
+        approval_missed = Doc.Kind.SPEC in missed([issue.pk]).get(issue.pk, {})
+        # an approval that recorded nothing must keep showing as missing
+        specs.record(edit.doc, revision, edit.doc.baselined_at if approval_missed else now)
         report.baselined = True
 
     issue.description_html = POINTER.format(address=address.doc) + issue.description_html

@@ -76,10 +76,14 @@ def collect(pks):
 
 
 @epic_scope("all")
+def all_empty(pks):
+    """Those of these items with nothing left to fold back, in a fixed number of queries."""
+    return {pk for pk, one in collect(pks).items() if one.empty}
+
+
 def is_empty(issue_id):
     """Whether nothing is left to fold back, hidden from a reader or not. False for an item that isn't there."""
-    found = [*collect([issue_id]).values()]
-    return bool(found) and found[0].empty
+    return issue_id in all_empty([issue_id])
 
 
 @epic_scope("all")  # an item list hides epics, and the idea may be one
@@ -110,20 +114,24 @@ def shown(row, reader, readable):
 
 
 def _starts(found):
-    """From the first move into a started state. A baseline says nothing here: an approval may come before the start."""
+    """From the first move into a started state. An approval may baseline an item before that, so a baseline says only
+    that an item closed with no move on record was open before: its row is on the way."""
     moves = defaultdict(list)
     rows = IssueActivity.objects.filter(issue__in=found, field="state").order_by("epoch", "created_at")
     for row in rows.only("issue_id", "old_identifier", "new_identifier", "epoch", "created_at"):
         moves[row.issue_id].append(row)
     ids = {pk for rows in moves.values() for row in rows for pk in (row.old_identifier, row.new_identifier)}
     groups = specs._groups(ids)
+    still = [pk for pk, one in found.items() if not moves[pk] and specs.is_closed(one.item)]
+    docs = Doc.objects.filter(kind=Doc.Kind.SPEC, issue__in=still, baseline__isnull=False)
+    baselined = set(docs.values_list("issue_id", flat=True))
 
     def started(state_id):
         return state_id is not None and groups.get(state_id, specs.STARTED) == specs.STARTED  # a state that's gone too
 
     for pk, one in found.items():
         state = one.item.state
-        one.started = state is not None and state.group == specs.STARTED
+        one.started = state is not None and state.group == specs.STARTED or pk in baselined
         for row in moves[pk]:
             if started(row.old_identifier):  # it had started before the first move we know of
                 one.started = True

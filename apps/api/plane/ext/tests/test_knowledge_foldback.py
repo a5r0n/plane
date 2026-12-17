@@ -907,6 +907,55 @@ def test_one_failing_item_does_not_stop_the_others(team, item, project, states, 
     assert sorted(WorkItemStep.objects.values_list("status", flat=True)) == ["done", "pending"]
 
 
+def test_a_look_costs_the_same_however_many_wait(team, item, project, states, waiting, say, commits):
+    say(team.owner, item, WORDS)
+
+    def count():
+        with CaptureQueriesContext(connection) as queries, commits():
+            tell(item, timezone.now(), field="comment")
+        return len(queries)
+
+    def wait(name, *before):
+        other = make_issue(project, name, state=states["doing"])
+        say(team.owner, other, WORDS)
+        for title, detail in (*before, ("Fold back", "wait: foldback")):
+            WorkItemStep.objects.create(
+                issue=other, project=project, workspace=project.workspace, title=title, detail=detail
+            )
+
+    one = count()
+    for number in range(5):
+        wait(f"Waiting {number}")
+        wait(f"Building {number}", ("Build", ""))
+    assert count() == one and waiting() == "pending"
+
+
+def test_a_later_step_is_not_looked_at(team, project, states, commits):
+    other = make_issue(project, "Building", state=states["doing"])
+    for title, detail in (("Build", ""), ("Fold back", "wait: foldback")):
+        WorkItemStep.objects.create(
+            issue=other, project=project, workspace=project.workspace, title=title, detail=detail
+        )
+    with mock.patch.object(foldback, "all_empty", wraps=foldback.all_empty) as looked, commits():
+        tell(other, timezone.now(), field="comment")
+    looked.assert_called_once_with(set())
+
+
+@pytest.mark.parametrize("approved", [False, True])
+def test_closing_an_item_created_started_keeps_its_words(team, project, states, say, commits, approved):
+    """The wait looks before the row of the move is written."""
+    made = make_issue(project, "Started", state=states["doing"])
+    tell(made, timezone.now(), verb="created")
+    if approved:
+        specs.baseline(Doc.objects.get(kind="spec", issue=made), timezone.now())
+    say(team.owner, made, WORDS)
+    set_state(made, states["done"])
+    assert texts(team.agent, made) == [WORDS]
+    made.refresh_from_db()
+    move(made, states["done"], timezone.now(), old=states["doing"])
+    assert texts(team.agent, made) == [WORDS]
+
+
 def test_an_approval_is_no_start(team, normal, say, path):
     """Nor does it end the owner's say: a baseline recorded before the first start lists no words from then on."""
     path.change(team.owner, path.step(team.owner, "Approve plan", detail="on done: baseline"), status="done")

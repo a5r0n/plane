@@ -5,6 +5,7 @@
 """The `foldback` wait: done once the item has nothing left to fold back."""
 
 from django.db import transaction
+from django.db.models import OuterRef, Subquery
 
 from plane.utils.exception_logger import log_exception
 
@@ -35,16 +36,22 @@ def recheck(workspace_id, actor_id=None):
 
 
 def _look(workspace_id, actor_id, origin):
+    from plane.ext.knowledge.foldback import all_empty
     from plane.ext.models import WorkItemStep
     from plane.ext.provenance import ORIGIN
     from plane.ext.waits.core import evaluate
 
+    first = WorkItemStep.objects.filter(issue=OuterRef("issue"), status__in=WorkItemStep.OPEN)
     waiting = WorkItemStep.objects.filter(
-        workspace_id=workspace_id, status=WorkItemStep.Status.PENDING, detail__iregex=r"wait:[ \t]*foldback"
+        workspace_id=workspace_id,
+        status=WorkItemStep.Status.PENDING,
+        detail__iregex=r"wait:[ \t]*foldback",
+        pk=Subquery(first.order_by(*WorkItemStep.ORDER).values("pk")[:1]),  # only the current step can finish
     )
+    ready = all_empty(set(waiting.values_list("issue_id", flat=True)))  # before any of them is locked
     token = ORIGIN.set(origin)  # so the effects it runs count as hops of that write
     try:
-        for issue_id in set(waiting.values_list("issue_id", flat=True)):
+        for issue_id in ready:
             try:
                 with transaction.atomic():
                     evaluate(issue_id, actor_id)

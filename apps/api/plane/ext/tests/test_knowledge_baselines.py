@@ -6,6 +6,7 @@
 
 import json
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -14,6 +15,8 @@ from django.utils import timezone
 from plane.db.models import Issue, State
 from plane.ext.knowledge import specs
 from plane.ext.knowledge.access import Reader
+from plane.ext.knowledge.baselines import agree
+from plane.ext.knowledge.importing import import_spec
 from plane.ext.knowledge.models import Doc, Entry
 from plane.ext.knowledge.readiness import readiness
 from plane.ext.models import WorkItemStep
@@ -307,6 +310,44 @@ def test_the_first_start_does_not_hide_a_missed_one(team, item, path, states):
     Entry.objects.filter(doc=spec(item)).update(kind="must_hold", section="Must hold", reason="x")
     change = {"op": "supersede", "keys": [Entry.objects.get(doc=spec(item)).key], "body": "Shuts."}
     ok(team.agent.propose(f"{key(item)}/spec", change))
+
+
+# a rejection
+
+
+@pytest.mark.parametrize("line", ["baseline", "comment baseline=design"])
+def test_a_rejection_cannot_name_it(team, item, line):
+    kind = "work-items" if team.route == "v1" else "issues"
+    url = f"{team.agent.root}workspaces/{team.agent.slug}/projects/{item.project_id}/{kind}/{item.pk}/steps/"
+    body = {"title": "Approve plan", "detail": f"on failed: {line}"}
+    response = team.agent.client.post(url, body, format="json")
+    assert response.status_code == 400 and "on failed: takes no baseline" in str(response.json())
+
+
+def test_a_rejection_records_nothing_even_when_its_line_says_so(team, item, path):
+    """A line stored without the check."""
+    step = path.step(team.owner, "Approve plan", detail="on failed: baseline=design")
+    path.change(team.owner, step, status="failed", note="Not this way.")
+    step.refresh_from_db()
+    agree(SimpleNamespace(issue=item, step=step, actor_id=team.owner.user.id, provenance={"agent": "effect:x"}), True)
+    assert spec(item).baseline is None
+    assert (design(item).status, design(item).baseline) == ("drafting", None)
+
+
+# the import
+
+
+def test_importing_a_spec_does_not_hide_a_missed_approval(team, item, path, states):
+    path.change(team.owner, path.step(team.owner, "Approve plan"), status="done")
+    Issue.objects.filter(pk=item.pk).update(
+        state=states["doing"], description_html="<h2>Goal</h2><p>Fast.</p><h2>Done</h2><p>It is.</p>"
+    )
+    item.refresh_from_db()
+    assert missing(team.agent, item) == [None]
+    report = import_spec(item, team.owner.user)
+    assert report.baselined, report
+    assert spec(item).baseline.reason == "Copied from the item's description."
+    assert spec(item).baselined_at is None and missing(team.agent, item) == [None]
 
 
 # a design being built
