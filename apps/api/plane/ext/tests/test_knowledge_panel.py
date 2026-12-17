@@ -13,13 +13,15 @@ from rest_framework.test import APIClient
 from plane.db.models import Issue
 from plane.ext.knowledge.importing import import_spec
 from plane.ext.knowledge.models import Doc, Entry
-from plane.ext.tests.test_knowledge_baselines import SPEC, item, states  # noqa: F401
+from plane.ext.tests.test_knowledge_baselines import SPEC, item, states
 from plane.ext.tests.test_knowledge_context import key
 from plane.ext.tests.test_knowledge_reads import member
-from plane.ext.tests.test_knowledge_revisions import ADD, no_tasks, ok, path, team  # noqa: F401
+from plane.ext.tests.test_knowledge_revisions import ADD, no_tasks, ok, path, team
 from plane.ext.tests.test_knowledge_specs import move, revise, spec
 
 pytestmark = pytest.mark.django_db
+
+__all__ = ["item", "no_tasks", "path", "states", "team"]  # fixtures
 
 MUST = {"op": "add", "kind": "must_hold", "section": "Must hold", "body": "Always.", "reason": "It matters."}
 
@@ -100,14 +102,14 @@ def test_an_agent_recording_the_owners_approval_records_the_owner(team, item, pa
     assert baseline["by_you"] is True
 
 
-def test_the_start_sets_it_with_nobody_behind_it(team, item, states):  # noqa: F811
+def test_the_start_sets_it_with_nobody_behind_it(team, item, states):
     revise(item, timezone.now() - timedelta(minutes=1))
     move(item, states["doing"], timezone.now(), old=states["todo"])
     baseline = panel(team.owner.user, item)["baseline"]
     assert (baseline["via"], baseline["by"], baseline["by_owner"], baseline["by_you"]) == ("start", None, False, False)
 
 
-def test_an_import_says_so(team, item, states):  # noqa: F811
+def test_an_import_says_so(team, item, states):
     Issue.objects.filter(pk=item.pk).update(
         state=states["doing"], description_html="<h2>Goal</h2><p>Fast.</p><h2>Done</h2><p>It is.</p>"
     )
@@ -116,7 +118,7 @@ def test_an_import_says_so(team, item, states):  # noqa: F811
     assert panel(team.owner.user, item)["baseline"]["via"] == "import"
 
 
-def test_a_later_approval_replaces_who_set_it(team, item, path, states):  # noqa: F811
+def test_a_later_approval_replaces_who_set_it(team, item, path, states):
     revise(item, timezone.now() - timedelta(minutes=1))
     move(item, states["doing"], timezone.now() - timedelta(seconds=30), old=states["todo"])
     approve(team, path, team.owner)

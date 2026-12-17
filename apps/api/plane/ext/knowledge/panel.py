@@ -46,8 +46,9 @@ class SpecPanelEndpoint(Session, RevisionBase):
         decides = decider(request.user, slug)
         proposals = revision_data(
             reader,
-            rows.filter(Q(doc=doc) | Q(doc__isnull=True, address=panel["address"]), status=Revision.Status.PROPOSED)
-            .order_by("-created_at", "id")[:LISTED],
+            rows.filter(
+                Q(doc=doc) | Q(doc__isnull=True, address=panel["address"]), status=Revision.Status.PROPOSED
+            ).order_by("-created_at", "id")[:LISTED],
         )
         for card in proposals:
             card["can_decide"] = decides(card)
