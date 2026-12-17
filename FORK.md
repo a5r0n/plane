@@ -741,6 +741,9 @@ whatever looks the spec up creates it, once the caller is known to read the item
 - **Approvals.** The `baseline` effect sets both to the current revision and the time of the finish, each time,
   whoever finishes the step. An `on failed:` line can't name it (400). An item's start then leaves them alone. If an approval came first and recorded nothing,
   the start sets `baseline`, which keeps the spec from being free to edit, but leaves `baselined_at` null.
+- **What set it.** `baselined_via` says which of these set the baseline: `approval`, `start`, or `import` (the
+  spec import of a started item). `baselined_by` is whoever finished the approving step, or null for the
+  others and for a finish set off by a wait. Both are null on a baseline from before they existed.
 - **Closing.** A spec is `closed` while its item's state is completed or cancelled. It leaves the lists
   above, but opens by address, with `fields=spec` and in item search. Reopening the item makes it a
   `draft` again with the baseline it had.
@@ -1073,7 +1076,8 @@ lists those that stand.
 
 **Feed rows.** An applied revision writes activity rows with field `knowledge`: on the item for a
 spec, else one with no item in each project the doc reaches, archived ones aside. `new_value` holds
-the revision's id and the addresses it touched, never the text.
+the revision's id and the addresses it touched, never the text. The item's activity shows a spec's row as
+"changed <address>", with the reason read from `knowledge/revisions/<id>/` by whoever may read it.
 
 **In the web app** (`components/squadron/knowledge/`). Three pages, read from session-only routes in
 `browse.py`, which follow the same access rules:
@@ -1090,6 +1094,23 @@ the revision's id and the addresses it touched, never the text.
 - `/<slug>/knowledge/inbox/`: what waits on the owner, then what waits on a review, newest first and at most 100
   of each. Accept and Reject show only to an account that may decide that one; the decide route still checks.
   Read from `knowledge/inbox/`. The push opens this path, so `INBOX` in `notify.py` and the web route change together.
+
+**The Spec panel** (`components/squadron/spec/`), above the steps on the item page and in peek, read from the
+session-only `projects/<id>/issues/<id>/spec-panel/` (`panel.py`). That read never creates a spec, and an item
+whose spec has no entries and nothing proposed shows no panel. It gives:
+
+- the spec and its active entries;
+- the baseline with what set it, and the applied revisions decided after the baseline revision was. A proposal
+  made before the baseline and accepted after it counts as a change;
+- the proposals, each with `can_decide` as the inbox sets it;
+- the item's readiness.
+
+Sections fold to one line with a count, and entries to one line. A tap opens an entry's sheet (a bottom sheet
+on a phone, in place on a wider screen) with its reason, whether it's confirmed, and the owner's Confirm and
+Edit. New words in an edit are sent as a `supersede`, which gives the entry a new key. The change line says
+"since you approved" only when the viewer is the owner whose finish set the baseline, "since <name> approved"
+for another owner, "since work started" for a start, and "since its baseline" otherwise. Every control in it is
+44px or more on a phone (`TapTargets` in `linked-text.tsx` does this for address links).
 
 Addresses in entries, inbox cards and item comments are links to the address page. In running text that takes an
 entry's address or a doc's; a bare `charter` or `levels` stays text. In a comment the link is drawn by an editor
@@ -1186,6 +1207,11 @@ API token, project), then checks cross-service flows:
   entry address but `group:` (nothing creates one over the API; component tests cover it) is tapped in a doc page,
   an inbox card and an item comment, and opens its entry, in view. The owner accepts two proposals and rejects
   one, then accepts an agent's system repo. The four pages fit a phone's width.
+- `tests/spec-panel.test.ts`: the Spec panel at a phone's width, on a spec the owner's Approve baselined. Folded,
+  with an entry open, editing it, with the changes open and with a Reject note open, nothing scrolls sideways
+  and every button, link and field in the panel measures 44px or more each way. The owner accepts the
+  agent's proposal there, confirms an entry and edits another, each read back over the API, and the item's
+  activity shows the edit's revision with its reason.
 - `tests/activity-feed.test.ts`: the workspace feed: a new reader, ack then an empty wait, a step
   waking a held request, and a plain request served while more feed requests are held than there
   are workers.

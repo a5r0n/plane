@@ -7,10 +7,11 @@
 import { observer } from "mobx-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { cn } from "@plane/utils";
 import { useMember } from "@/hooks/store/use-member";
 import { itemPath } from "./addresses";
 import { changesOf } from "./changes";
-import { AddressLink, LinkedText } from "./linked-text";
+import { AddressLink, LinkedText, useTap } from "./linked-text";
 import type { TRevision } from "./types";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
@@ -28,6 +29,7 @@ function Side({ label, text }: { label: string; text: string | null }) {
 export const RevisionBody = observer(function RevisionBody({ revision }: { revision: TRevision }) {
   const { workspaceSlug = "" } = useParams();
   const { getUserDetails } = useMember();
+  const tap = useTap();
   const nameOf = (id: string | null) => (id && getUserDetails(id)?.display_name) || "someone";
   const { cause, challenge, item } = revision;
   const from = cause?.item ?? item;
@@ -70,7 +72,10 @@ export const RevisionBody = observer(function RevisionBody({ revision }: { revis
         {from && (
           <>
             , from{" "}
-            <Link href={itemPath(workspaceSlug, from, cause?.comment)} className="text-link-primary hover:underline">
+            <Link
+              href={itemPath(workspaceSlug, from, cause?.comment)}
+              className={cn("text-link-primary hover:underline", tap)}
+            >
               {cause?.comment ? `a comment on ${from}` : from}
             </Link>
           </>

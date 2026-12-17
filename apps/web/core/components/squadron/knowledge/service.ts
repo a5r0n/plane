@@ -8,7 +8,7 @@ import { API_BASE_URL } from "@plane/constants";
 // services
 import { APIService } from "@/services/api.service";
 // local imports
-import type { TDecision, TIndex, TInbox, TPage, TRevision, TRevisionPage } from "./types";
+import type { TDecision, TIndex, TInbox, TPage, TProposalInput, TRevision, TRevisionPage, TSpecPanel } from "./types";
 
 /** Session routes from plane/ext; a refusal throws the API's body, `{ error }`. */
 export class KnowledgeService extends APIService {
@@ -46,6 +46,20 @@ export class KnowledgeService extends APIService {
 
   decide(slug: string, id: string, data: TDecision) {
     return this.unwrap<TRevision>(this.post(`/api/workspaces/${slug}/knowledge/revisions/${id}/decide/`, data));
+  }
+
+  revision(slug: string, id: string) {
+    return this.unwrap<TRevision>(this.get(`/api/workspaces/${slug}/knowledge/revisions/${id}/`));
+  }
+
+  propose(slug: string, data: TProposalInput) {
+    return this.unwrap<TRevision>(this.post(`/api/workspaces/${slug}/knowledge/revisions/`, data));
+  }
+
+  specPanel(slug: string, projectId: string, issueId: string) {
+    return this.unwrap<TSpecPanel>(
+      this.get(`/api/workspaces/${slug}/projects/${projectId}/issues/${issueId}/spec-panel/`)
+    );
   }
 
   confirm(slug: string, address: string) {

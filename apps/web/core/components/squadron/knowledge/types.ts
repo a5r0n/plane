@@ -88,5 +88,32 @@ export type TPage = {
   file?: { repo: string; path: string; url: string | null };
 };
 
+export type TBaseline = {
+  revision: string;
+  at: string | null;
+  /** What set it; null when nobody recorded it. */
+  via: "approval" | "start" | "import" | null;
+  by: string | null;
+  by_owner: boolean;
+  by_you: boolean;
+};
+
+export type TReadinessRow = { code: string; text: string; address: string | null };
+export type TReadiness = { ok: boolean; reasons: TReadinessRow[]; warnings: TReadinessRow[] };
+
+/** The item page's Spec panel. */
+export type TSpecPanel = {
+  address: string;
+  owner: boolean;
+  doc: Omit<TDoc, "title"> | null;
+  baseline: TBaseline | null;
+  changes: TRevision[];
+  proposals: TProposal[];
+  readiness: TReadiness | null;
+};
+
+/** What a proposal sends: one doc, why, and its operations. */
+export type TProposalInput = { address: string; reason: string; operations: Record<string, unknown>[] };
+
 export type TRevisionPage = { results: TRevision[]; next_cursor: string; next_page_results: boolean };
 export type TDecision = { decision: "accept" } | { decision: "reject"; note: string };
