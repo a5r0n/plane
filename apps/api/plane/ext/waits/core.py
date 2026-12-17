@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-"""Wait steps: a `wait: <type> k=v ...` line in a step's detail, finished by Plane when its event lands."""
+"""Wait steps: a `wait: <type> k=v ...` line in a step's detail, finished by Plane when its event lands.
+An `ends: <type> k=v ...` line does the same for a step that stays its actor's."""
 
 import json
 import re
@@ -14,7 +15,7 @@ from plane.ext.waits import config
 from plane.ext.waits.children import PLUGINS
 from plane.utils.exception_logger import log_exception
 
-WAIT_RE = re.compile(r"^[ \t]*(wait):[ \t]*([\w-]+)([^\n]*)$", re.M | re.I)  # one line
+LINE_RE = re.compile(r"^[ \t]*(wait|ends):[ \t]*([\w-]+)([^\n]*)$", re.M | re.I)  # one line
 PARAM_RE = re.compile(r"^([A-Za-z_][\w-]*)=(\S+)$")
 SCAN = 500  # newest rows of the type's field looked at per decision
 SWAP = 10  # seconds two resets handled at once may be stamped out of order
@@ -26,50 +27,67 @@ class WaitError(ValueError):
     pass
 
 
-def parse(detail):
-    """(type, {param: value}) from the first wait line, None without one; WaitError when it's malformed."""
+def _lines(detail, line):
     # any casing names a known type; a capitalised line with another word is prose
-    match = next(
-        (m for m in WAIT_RE.finditer(detail or "") if m.group(1) == "wait" or m.group(2).lower() in known()),
-        None,
-    )
+    return [
+        m
+        for m in LINE_RE.finditer(detail or "")
+        if m.group(1).lower() == line and (m.group(1) == line or m.group(2).lower() in known(line))
+    ]
+
+
+def parse(detail, line="wait"):
+    """(type, {param: value}) from the first line of this kind, None without one; WaitError when it's malformed."""
+    match = next(iter(_lines(detail, line)), None)
     if not match:
         return None
     params = {}
     for token in match.group(3).split():
         found = PARAM_RE.match(token)
         if not found:
-            raise WaitError(f"wait parameter {token!r} is not key=value")
+            raise WaitError(f"{line} parameter {token!r} is not key=value")
         params[found.group(1)] = found.group(2)
     return match.group(2).lower(), params
 
 
-def known():
-    """{name: required params} for configured and plug-in types; plug-ins win a name clash."""
-    found = {name: tuple(spec["params"]) for name, spec in config.types().items()}
-    found.update({name: tuple(plugin.params) for name, plugin in PLUGINS.items()})
+def known(line="wait"):
+    """{name: required params} for the line's configured and plug-in types; plug-ins win a name clash."""
+    found = {name: tuple(spec["params"]) for name, spec in config.types(line).items()}
+    if line == "wait":
+        found.update({name: tuple(plugin.params) for name, plugin in PLUGINS.items()})
     return found
 
 
 def validate(detail):
-    """Raise WaitError when the detail's wait line names an unknown type or the wrong parameters."""
-    parsed = parse(detail)
+    """Raise WaitError when the detail's wait or ends line names an unknown type or the wrong parameters."""
+    for line in config.LINES:
+        _validate(detail, line)
+    ends = len(_lines(detail, "ends"))
+    if ends > 1:
+        raise WaitError("a step takes one ends line")
+    if ends and _lines(detail, "wait"):
+        raise WaitError("a step takes a wait line or an ends line, not both")
+
+
+def _validate(detail, line):
+    parsed = parse(detail, line)
     if parsed is None:
         return
     name, params = parsed
-    types = known()
+    types = known(line)
     if name not in types:
-        raise WaitError(f"unknown wait type {name!r}; known: {', '.join(sorted(types))}")
+        raise WaitError(f"unknown {line} type {name!r}; known: {', '.join(sorted(types))}")
     missing = [p for p in types[name] if p not in params]
     if missing:
-        raise WaitError(f"wait: {name} needs {', '.join(missing)}")
-    spec = {} if name in PLUGINS else config.types().get(name, {})  # a plug-in's name is never configured
+        raise WaitError(f"{line}: {name} needs {', '.join(missing)}")
+    # a plug-in's name is never a configured wait
+    spec = {} if line == "wait" and name in PLUGINS else config.types(line).get(name, {})
     extra = [p for p in params if p not in types[name] and p not in spec.get("optional", ())]
     if extra:
-        raise WaitError(f"wait: {name} takes no {', '.join(extra)}")
+        raise WaitError(f"{line}: {name} takes no {', '.join(extra)}")
     for key, pattern in spec.get("match", {}).items():
         if key in params and not re.fullmatch(pattern, params[key]):
-            raise WaitError(f"wait: {name} {key}={params[key]} doesn't match {pattern}")
+            raise WaitError(f"{line}: {name} {key}={params[key]} doesn't match {pattern}")
 
 
 def _escape(value):
@@ -94,7 +112,10 @@ def _text(value):
 def _matches(matcher, row, data, params):
     if row.verb != matcher["verb"]:
         return False
-    fill = {key: _escape(value) for key, value in params.items()}
+    # `{row[key]}` is another value of the same row; a blank one is left out, so a pattern naming it matches nothing
+    texts = {key: _text(value) for key, value in (data or {}).items()}
+    fill = {"row": {key: _escape(text) for key, text in texts.items() if text}}
+    fill.update({key: _escape(value) for key, value in params.items()})
     if "new_value" in matcher and not fnmatchcase(row.new_value or "", matcher["new_value"].format_map(fill)):
         return False
     for key, pattern in matcher.get("json", {}).items():
@@ -113,7 +134,7 @@ def classify(spec, row, params):
         try:
             if matcher and _matches(matcher, row, data, params):
                 return outcome
-        except (KeyError, IndexError, ValueError):  # a pattern naming a parameter the step lacks
+        except (KeyError, IndexError, ValueError):  # a pattern naming a parameter or row value that is missing
             return None
     return None
 
@@ -231,10 +252,23 @@ def _wait_of(step):
         return None
 
 
+def _line_of(step):
+    """(line, type, params) of the line that finishes this step, or None."""
+    for line in config.LINES:
+        try:
+            parsed = parse(step.detail, line)
+        except WaitError:
+            continue
+        if parsed:
+            return line, *parsed
+    return None
+
+
 def _finish(issue, step, status, text, actor_id, name, result=None):
     from plane.ext.steps import write_step
 
     data = {"status": status, "note": text, "result": result}
+    # `wait:` for an ends line too: it tells every reader that Plane, not the actor, finished the step
     write_step(issue, step, data, actor_id, f"wait:{name}")
 
 
@@ -284,28 +318,29 @@ def head_mismatch(issue_id, step_ids):
 
 
 def evaluate(issue_id, actor_id, row=None):
-    """Finish the item's current wait step if its event is in, then the next one; `row` is the new event."""
+    """Finish the item's current wait or ends step if its event is in, then the next one; `row` is the new event."""
     from plane.db.models import Issue
 
     issue = Issue.all_objects.select_for_update(of=("self",)).filter(pk=issue_id).first()
     if issue is None:
         return
-    types = config.types()
     reopen(issue, actor_id)
     for _ in range(100):  # one pass per step finished; a path is never this long
         step = _current(issue_id)
-        wait = step and _wait_of(step)
-        if not wait:
+        found = step and _line_of(step)
+        if not found:
             return
-        name, params = wait
-        if name in PLUGINS:
+        line, name, params = found
+        if line == "ends" and step.status != "pending":
+            return  # its actor marked it failed
+        if line == "wait" and name in PLUGINS:
             found = PLUGINS[name].decide(issue_id, params) if step.status == "pending" else None
             if not found:
                 return
             _finish(issue, step, found[0], found[1], actor_id, name)
             row = None
             continue
-        spec = types.get(name)
+        spec = config.types(line).get(name)
         if spec is None:
             return
         kind = classify(spec, row, params) if row is not None else None
@@ -336,18 +371,15 @@ def evaluate(issue_id, actor_id, row=None):
 
 
 def _work(rows):
-    types = config.types()
-    by_field = {}
-    for name, spec in types.items():
-        if name not in PLUGINS:
-            by_field.setdefault(spec["field"], []).append(spec)
+    fields = {spec["field"] for name, spec in config.types().items() if name not in PLUGINS}
+    fields.update(spec["field"] for spec in config.types("ends").values())
     plugin_fields = {field for plugin in PLUGINS.values() for field in plugin.fields}
     for row in rows:
         if not row.issue_id:
             continue
         if row.field == "step":
             evaluate(row.issue_id, row.actor_id)
-        elif row.field in by_field:
+        elif row.field in fields:
             evaluate(row.issue_id, row.actor_id, row)
         if row.field in plugin_fields:
             for plugin in PLUGINS.values():

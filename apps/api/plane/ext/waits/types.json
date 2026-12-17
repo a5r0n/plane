@@ -15,5 +15,16 @@
     },
     "failed": { "verb": "ci", "json": { "pr": "*/pull/{pr}", "verdict": "failed" }, "note": "CI failed: {failed}" },
     "reset": { "verb": "pushed", "json": { "pr": "*/pull/{pr}" } }
+  },
+  "merged": {
+    "line": "ends",
+    "params": ["pr"],
+    "match": { "pr": "[0-9]+" },
+    "field": "github",
+    "done": {
+      "verb": "merged",
+      "json": { "pr": "*/pull/{pr}", "base": "{row[default_branch]}" },
+      "note": "PR {pr} merged as {merge_sha:.7}"
+    }
   }
 }

@@ -17,6 +17,7 @@ log = logging.getLogger("plane.ext.waits")
 DEFAULT = Path(__file__).with_name("types.json")
 ENV = "SQUADRON_WAIT_TYPES"
 OUTCOMES = ("done", "failed", "reset")
+LINES = ("wait", "ends")  # the line a type goes on; "wait" unless its spec says otherwise
 
 
 class ConfigError(ValueError):
@@ -33,6 +34,11 @@ class Blank(string.Formatter):
 def _check(name, spec):
     if not isinstance(spec, dict) or not isinstance(spec.get("field"), str) or not spec["field"]:
         raise ConfigError(f"wait type {name!r} needs a field")
+    line = spec.get("line", "wait")
+    if line not in LINES:
+        raise ConfigError(f"wait type {name!r}: line must be {' or '.join(LINES)}")
+    if line == "ends" and any(key in spec for key in ("failed", "reset", "same")):
+        raise ConfigError(f"wait type {name!r}: an ends type can only finish a step as done")
     params = spec.get("params", [])
     if not isinstance(params, list) or not all(isinstance(p, str) for p in params):
         raise ConfigError(f"wait type {name!r}: params must be a list of names")
@@ -64,7 +70,7 @@ def _check(name, spec):
             re.compile(pattern)
         except (re.error, TypeError) as exc:
             raise ConfigError(f"wait type {name!r}: match.{key}: {exc}") from None
-    return {**spec, "params": params, "optional": optional, "match": match}
+    return {**spec, "line": line, "params": params, "optional": optional, "match": match}
 
 
 @lru_cache(maxsize=8)
@@ -80,13 +86,17 @@ def _read(path):
     return _load(str(path), os.stat(path).st_mtime)
 
 
-def types():
-    """{name: spec} for every configured type; a bad override file is logged and left out."""
-    found = dict(_read(DEFAULT))
+def types(line="wait"):
+    """{name: spec} for every configured type of this line; a bad override file is logged and left out."""
+
+    def of_line(found):
+        return {name: spec for name, spec in found.items() if spec["line"] == line}
+
+    found = of_line(_read(DEFAULT))
     extra = os.environ.get(ENV, "").strip()
     if extra:
         try:
-            found.update(_read(extra))
+            found.update(of_line(_read(extra)))
         except (OSError, ValueError) as exc:
             log.error("wait types from %s ignored: %s", extra, exc)
     return found

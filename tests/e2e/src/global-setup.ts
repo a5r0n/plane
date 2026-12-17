@@ -27,8 +27,11 @@ declare module "vitest" {
 const EMAIL = "e2e@plane.local";
 const PASSWORD = "Plane-e2e-correct-horse-42";
 
-// mounted into the API by docker-compose-e2e.yml
+// mounted into the API and the GitHub worker by docker-compose-e2e.yml
 const STEP_EFFECTS = new URL("../.config/step-effects.json", import.meta.url);
+const GITHUB_REPOS = new URL("../.config/github-repos", import.meta.url);
+/** The repo whose webhook events land in the suite's project. */
+export const REPO = "e2e/app";
 
 /** Signs up a second user, adds them to the workspace and project as a member, and returns their API key. */
 async function addAgent(owner: BrowserSession, slug: string, projectId: string): Promise<string> {
@@ -88,6 +91,7 @@ export default async function setup(project: TestProject) {
 
   const agentKey = await addAgent(user, slug, project_.id);
   await writeFile(STEP_EFFECTS, JSON.stringify({ owners: [me.id] }), { mode: 0o644 });
+  await writeFile(GITHUB_REPOS, `${REPO}=${project_.id}`, { mode: 0o644 });
 
   project.provide("stack", {
     cookie: user.cookieHeader,

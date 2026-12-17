@@ -85,6 +85,11 @@ describe("a step row reads its cause", () => {
     expect(text("r")).toMatch(/^USER finished Wait for merge by a wait /);
   });
 
+  it("a merge", () => {
+    finish("r", { channel: "api", session: null, agent: "wait:merged" }, "PR 53 merged as abc1234", "Merge");
+    expect(text("r")).toMatch(/^USER finished Merge by a merge · PR 53 merged as abc1234 /);
+  });
+
   it("links only an https session", () => {
     finish("a", { channel: "api", session: "https://claude.ai/code/x", agent: "pilot" });
     finish("b", { channel: "api", session: "javascript:alert(1)", agent: "pilot" });
