@@ -901,17 +901,10 @@ def test_one_failing_item_does_not_stop_the_others(team, item, project, states, 
     WorkItemStep.objects.create(
         issue=other, project=project, workspace=project.workspace, title="Fold back", detail="wait: foldback"
     )
-    real = foldback.is_empty
-
-    def broken(pk):
-        if pk == other.pk:
-            raise RuntimeError("broken")
-        return real(pk)
-
-    with mock.patch.object(foldback, "is_empty", broken), commits():
+    looks = mock.Mock(side_effect=[RuntimeError("broken"), True])  # whichever comes first fails
+    with mock.patch.object(foldback, "is_empty", looks), commits():
         tell(item, timezone.now(), field="comment")
-    assert waiting() == "done"
-    assert WorkItemStep.objects.get(issue=other).status == "pending"
+    assert sorted(WorkItemStep.objects.values_list("status", flat=True)) == ["done", "pending"]
 
 
 def test_an_approval_is_no_start(team, normal, say, path):

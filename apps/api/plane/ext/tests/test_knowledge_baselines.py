@@ -307,6 +307,7 @@ def test_an_approved_design_is_building_once_an_implementer_starts(team, item, b
     move(builder, states["todo"], timezone.now())
     path.change(team.owner, path.step(team.owner, detail=DESIGN), status="done")
     assert design(item).status == "approved"
+    assert design(item).baseline.address == f"{key(item)}/design"  # an opening one, as nobody had revised it
     move(builder, states["doing"], timezone.now())
     assert design(item).status == "building"
     again(path, team.owner, WorkItemStep.objects.get())
@@ -346,6 +347,8 @@ def test_a_settled_design_stays_settled(team, item, builder, path, states):
     pk = ok(team.agent.propose(f"{key(item)}/design", {"op": "doc", "status": "settled"}))["id"]
     assert design(item).status == "building"
     team.owner.accept(pk)
-    assert design(item).status == "settled"
+    settled = design(item)
+    assert settled.status == "settled"
     again(path, team.owner, step)
-    assert design(item).status == "settled" and missing(team.agent, item) == []
+    assert (design(item).status, design(item).baselined_at) == ("settled", settled.baselined_at)
+    assert missing(team.agent, item) == []
