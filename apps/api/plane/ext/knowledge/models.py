@@ -217,6 +217,13 @@ class Doc(KnowledgeModel):
         SPEC = "spec"
         REFERENCE = "reference"
 
+    class Via(models.TextChoices):
+        """What set a doc's baseline."""
+
+        APPROVAL = "approval"  # a step that agrees it
+        START = "start"  # its item's first move into a started state
+        IMPORT = "import"  # copying a started item's description into its spec
+
     # kind -> its statuses, the first one a new doc's
     STATUSES = {
         Kind.CHARTER: ("active",),
@@ -265,6 +272,11 @@ class Doc(KnowledgeModel):
         "squadron_ext.Revision", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
     baselined_at = models.DateTimeField(null=True, blank=True)  # the time it speaks for, not its revision's
+    baselined_via = models.CharField(max_length=16, choices=Via.choices, null=True, blank=True)  # null: not known
+    # whose finish of an approving step set it; only on an approval
+    baselined_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
     budget = models.PositiveIntegerField(null=True, blank=True)
 
     class Meta:

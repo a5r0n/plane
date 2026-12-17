@@ -36,13 +36,14 @@ def agree(ctx, design):
         return
     specs.ensure([ctx.issue])
     at = max(timezone.now(), ctx.step.finished_at or timezone.now())  # never before the finish it answers
-    _record(ctx.issue, SPEC, at)
+    by = None if _by_wait(ctx) else ctx.actor_id
+    _record(ctx.issue, SPEC, at, by)
     if not design:
         return
     if not _owners_act(ctx):  # an approved design lets agents make binding changes at level 1
         log.warning("design of %s not baselined: only an owner's own finish approves one", ctx.issue.id)
         return
-    doc = _record(ctx.issue, DESIGN, at)
+    doc = _record(ctx.issue, DESIGN, at, by)
     if doc is None:
         log.warning("design of %s not baselined: there is none to approve", ctx.issue.id)
         return
@@ -50,18 +51,22 @@ def agree(ctx, design):
     _build([ctx.issue.pk])
 
 
-def _record(issue, kind, at):
+def _record(issue, kind, at, by):
     """Baseline the item's doc of this kind as it stands, and return it; None when there is none that's open."""
     lock(issue.workspace_id, Doc(kind=kind, issue=issue).address)
     doc = Doc.objects.filter(kind=kind, issue=issue).exclude(status="settled").first()
     if doc is not None:
-        specs.baseline(doc, at)
+        specs.baseline(doc, at, Doc.Via.APPROVAL, by)
     return doc
 
 
 def _owners_act(ctx):
+    return identities.is_owner(ctx.actor_id) and not _by_wait(ctx)
+
+
+def _by_wait(ctx):
     """A wait runs its effects as whoever set it off, who approved nothing."""
-    return identities.is_owner(ctx.actor_id) and not ctx.provenance["agent"].startswith("effect:wait:")
+    return ctx.provenance["agent"].startswith("effect:wait:")
 
 
 # what is missing

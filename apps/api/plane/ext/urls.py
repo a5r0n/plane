@@ -26,6 +26,7 @@ from plane.ext.knowledge.foldback_views import (
     SessionFoldbackEndpoint,
     SessionFoldbackMarkEndpoint,
 )
+from plane.ext.knowledge.panel import SpecPanelEndpoint
 from plane.ext.knowledge.readiness import SessionReadinessEndpoint
 from plane.ext.knowledge.views import (
     DocEndpoint,
@@ -245,6 +246,11 @@ urlpatterns = [
         SESSION_PROJECT + "issues/<uuid:issue_id>/readiness/",
         SessionReadinessEndpoint.as_view(),
         name="squadron-session-readiness",
+    ),
+    path(
+        SESSION_PROJECT + "issues/<uuid:issue_id>/spec-panel/",
+        SpecPanelEndpoint.as_view(),
+        name="squadron-session-spec-panel",
     ),
     path(
         SESSION_PROJECT + "issues/<uuid:issue_id>/foldback/",
