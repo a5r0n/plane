@@ -19,11 +19,11 @@ from plane.ext.models import WorkItemStep
 from plane.ext.tests.conftest import make_issue
 from plane.ext.tests.test_knowledge_context import key, relate, write
 from plane.ext.tests.test_knowledge_revisions import no_tasks, ok, path, say, team
-from plane.ext.tests.test_knowledge_specs import move, revise, spec, tell
+from plane.ext.tests.test_knowledge_specs import move, revise, spec, tell, worker
 
 pytestmark = pytest.mark.django_db
 
-__all__ = ["no_tasks", "path", "say", "team"]  # fixtures
+__all__ = ["no_tasks", "path", "say", "team", "worker"]  # fixtures
 
 SPEC, DESIGN = "on done: baseline", "on done: baseline=design"
 QUESTION = {"op": "add", "kind": "question", "section": "Open questions", "body": "Which one?"}
@@ -136,6 +136,13 @@ def test_on_hold_it_is_missing_until_it_is_approved_again(team, item, path, stat
     assert missing(team.agent, item) == []
 
 
+def test_a_press_on_hold_is_missing_too(team, item, path, states):
+    Issue.objects.filter(pk=item.pk).update(state=states["hold"])
+    step = path.step(team.owner, "Approve plan", detail=f"actions: Approve=done\n{SPEC}")
+    path.change(team.owner, step, action="Approve")
+    assert missing(team.agent, item) == [None]
+
+
 def test_closed_then_reopened(team, item, path, states):
     Issue.objects.filter(pk=item.pk).update(state=states["done"])
     path.change(team.owner, path.step(team.owner, "Approve plan", detail=SPEC), status="done")
@@ -181,7 +188,7 @@ def test_a_step_added_already_done(team, item, whole):
     response = team.agent.client.post(url, body, format="json")
     assert response.status_code in (200, 201), response.content
     assert WorkItemStep.objects.get().finished_at is not None
-    assert missing(team.agent, item) == ([] if spec(item).baseline_id else [None])
+    assert spec(item).baseline is None and missing(team.agent, item) == [None]  # adding a step runs no effect
 
 
 def test_a_step_finished_before_times_were_kept_does_not_count(team, item, path):
@@ -318,6 +325,17 @@ def test_a_started_item_linked_later(team, item, path, project, states):
     made = make_issue(project, "Build it", state=states["doing"])
     relate(item, made, "implemented_by")
     tell(made, timezone.now(), field="implements", new_identifier=item.pk)
+    assert design(item).status == "building"
+
+
+def test_a_started_item_linked_over_the_api(team, item, path, project, states, worker):
+    path.change(team.owner, path.step(team.owner, detail=DESIGN), status="done")
+    made = make_issue(project, "Build it", state=states["doing"])
+    kind = "work-items" if team.route == "v1" else "issues"
+    tail = "relations" if team.route == "v1" else "issue-relation"
+    url = f"{team.agent.root}workspaces/{team.agent.slug}/projects/{project.id}/{kind}/{item.pk}/{tail}/"
+    response = team.agent.client.post(url, {"relation_type": "implemented_by", "issues": [str(made.pk)]}, format="json")
+    assert response.status_code == 201, response.content
     assert design(item).status == "building"
 
 
