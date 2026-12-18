@@ -66,6 +66,11 @@ def missing(caller, issue):
     return [address for code, address in rows if code == "not_baselined"]
 
 
+def recorded(issue):
+    doc = spec(issue)
+    return doc.baseline_id, doc.baselined_at, doc.baselined_via, doc.baselined_by_id
+
+
 def text(caller, issue):
     found = readiness(Reader(caller.user, caller.slug), [issue.pk])[issue.pk]
     return " ".join(row["text"] for row in found["reasons"] if row["code"] == "not_baselined")
@@ -79,12 +84,31 @@ def again(path, caller, step):
 # what it records
 
 
-def test_baseline_records_the_specs_current_revision(team, item, path):
+@pytest.mark.parametrize("actor, finisher", [("owner", "owner"), ("owner", "agent"), ("agent", "owner")])
+def test_baseline_records_the_specs_current_revision(team, item, path, actor, finisher):
     said = revise(item, timezone.now())
-    path.change(team.agent, path.step(team.agent, detail=SPEC), status="done")
+    path.change(getattr(team, finisher), path.step(getattr(team, actor), detail=SPEC), status="done")
     doc = spec(item)
     assert doc.baseline == said and doc.baselined_at >= WorkItemStep.objects.get().finished_at
+    assert (doc.baselined_via, doc.baselined_by_id) == ("approval", team.owner.user.id)
     assert (design(item).baseline, design(item).status) == (None, "drafting")
+    assert missing(team.agent, item) == []
+
+
+@pytest.mark.parametrize("started", [False, True])
+@pytest.mark.parametrize("detail, docs", [(SPEC, 1), (DESIGN, 2)])
+def test_an_agents_own_approval_records_nothing(team, item, path, states, started, detail, docs):
+    revise(item, timezone.now() - timedelta(minutes=1))
+    if started:
+        move(item, states["doing"], timezone.now() - timedelta(seconds=30), old=states["todo"])
+    before = recorded(item)
+    assert (before[0] is not None) is started
+    revise(item, timezone.now())  # the agent's own later change
+    path.change(team.agent, path.step(team.agent, "Approve plan", detail=detail), status="done")
+    assert recorded(item) == before
+    assert (design(item).status, design(item).baseline) == ("drafting", None)
+    assert missing(team.agent, item) == [None, f"{key(item)}/design"][:docs]
+    assert "with the owner as its actor" in text(team.agent, item)
 
 
 def test_baseline_design_records_both(team, item, path):
@@ -231,17 +255,18 @@ def test_a_design_that_does_not_exist(team, normal, path):
 # who approves a design
 
 
-def not_approved(team, item):
-    assert spec(item).baseline is not None
+def not_approved(team, item, spec_too=True):
+    """`spec_too`: the spec has no approval either."""
+    assert (spec(item).baseline is None) is spec_too
     assert (design(item).status, design(item).baseline) == ("drafting", None)
-    assert missing(team.agent, item) == [f"{key(item)}/design"]
+    assert missing(team.agent, item) == [None, f"{key(item)}/design"][0 if spec_too else 1 :]
     assert "press Approve on it themselves" in text(team.agent, item)
 
 
 def test_an_agent_cannot_approve_a_design(team, item, path):
     step = path.step(team.owner, "Design session", detail=DESIGN)
     path.change(team.agent, step, status="done", note="The owner said yes.")
-    not_approved(team, item)
+    not_approved(team, item, spec_too=False)
     again(path, team.owner, step)
     assert design(item).status == "approved" and missing(team.agent, item) == []
 

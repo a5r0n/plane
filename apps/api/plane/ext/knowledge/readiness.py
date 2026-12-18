@@ -8,6 +8,7 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from plane.ext.epics.scope import epic_scope
+from plane.ext.knowledge import identities
 from plane.ext.knowledge.access import Reader
 from plane.ext.knowledge.baselines import missed
 from plane.ext.knowledge.models import Doc
@@ -91,10 +92,13 @@ def _baseline(scope, unrecorded):
     name, state = name_of(scope.item), scope.item.state
     if Doc.Kind.SPEC in unrecorded:
         step, _ = unrecorded[Doc.Kind.SPEC]
+        owned = identities.is_owner(step.actor_id)
+        fix = "with" if owned else "with the owner as its actor and"
+        again = "have it approved again" if owned else "have the owner approve it: nobody else's approval records one"
         yield row(
             "not_baselined",
-            f"{step.title!r} is done, but it recorded no baseline of {name}'s spec. Set it back to pending with "
-            "baseline on its `on done:` line, and have it approved again.",
+            f"{step.title!r} is done, but it recorded no baseline of {name}'s spec. Set it back to pending {fix} "
+            f"baseline on its `on done:` line, and {again}.",
         )
     elif state is not None and state.group == STARTED and (scope.spec is None or not scope.spec.doc.baseline_id):
         yield row("not_baselined", f"{name} has started, and its spec has no baseline.")

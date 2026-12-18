@@ -34,9 +34,12 @@ def agree(ctx, design):
     """The `baseline` effect."""
     if ctx.step.status != WorkItemStep.Status.DONE:
         return
+    by = _approver(ctx)
+    if not identities.is_owner(by):  # or an agent could move the baseline past its own changes
+        log.warning("%s not baselined: only an owner's approval records a baseline", ctx.issue.id)
+        return
     specs.ensure([ctx.issue])
     at = max(timezone.now(), ctx.step.finished_at or timezone.now())  # never before the finish it answers
-    by = None if _by_wait(ctx) else _approver(ctx)
     _record(ctx.issue, SPEC, at, by)
     if not design:
         return
@@ -62,7 +65,9 @@ def _record(issue, kind, at, by):
 
 def _approver(ctx):
     """Whose approval it was: an owner's own step is theirs, also when an agent records an approval they gave in a
-    comment; any other step is its finisher's."""
+    comment; any other step is its finisher's. A finish that a wait set off is nobody's."""
+    if _by_wait(ctx):
+        return None
     actor = ctx.step.actor_id
     return actor if actor and identities.is_owner(actor) else ctx.actor_id
 

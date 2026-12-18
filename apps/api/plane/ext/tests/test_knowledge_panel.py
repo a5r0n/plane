@@ -85,12 +85,10 @@ def test_the_owners_approval_is_theirs(team, item, path):
         assert baseline["by_you"] is yours
 
 
-def test_an_agents_finish_of_an_approval_is_not_the_owners(team, item, path):
+def test_an_agents_own_approval_sets_none(team, item, path):
     revise(item, timezone.now())
     approve(team, path, team.agent)
-    baseline = panel(team.agent.user, item)["baseline"]
-    assert (baseline["via"], baseline["by"], baseline["by_owner"]) == ("approval", str(team.agent.user.id), False)
-    assert baseline["by_you"] is True
+    assert panel(team.agent.user, item)["baseline"] is None
 
 
 def test_an_agent_recording_the_owners_approval_records_the_owner(team, item, path):
