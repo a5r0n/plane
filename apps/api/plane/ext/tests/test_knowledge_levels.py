@@ -314,6 +314,24 @@ def test_an_override_names_an_active_rule_and_a_reason(team, world):  # noqa: F8
     assert not Revision.objects.exists()
 
 
+def test_an_edit_or_a_supersede_meets_the_same_override_checks(team, world):  # noqa: F811
+    floor = world.entry("charter", section="Rules", floor=True)
+    world.entry("charter", "fact", section="Rules")
+    ruled = world.entry("charter", section="Rules")
+    plain = world.entry("project_profile")
+    overriding = world.entry("project_profile", "fact", overrides=ruled)
+    for caller in (team.agent, team.owner):
+        for op in ({"op": "edit", "key": "R1"}, {"op": "supersede", "keys": ["R1"], "body": "Uno."}):
+            refused(caller.propose(PROFILE, {**op, "overrides": "charter#R1"}), "nothing may override")
+            refused(caller.propose(PROFILE, {**op, "overrides": "charter#F1"}), "names a rule")
+        refused(caller.propose(PROFILE, {"op": "edit", "key": "F1", "reason": ""}), "needs a reason")
+    assert not Revision.objects.exists()
+    for entry in (plain, overriding):
+        entry.refresh_from_db()
+    assert (plain.overrides, overriding.overrides, overriding.reason) == (None, ruled, "Why.")
+    assert floor.address == "charter#R1"
+
+
 # L1
 
 
