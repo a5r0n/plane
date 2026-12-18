@@ -1106,6 +1106,9 @@ whose spec has no entries and nothing proposed shows no panel. It gives:
 - the proposals, each with `can_decide` as the inbox sets it;
 - the item's readiness.
 
+The panel reads it again whenever one of the item's steps changes in the steps panel, because finishing a step
+can set the baseline or change the readiness.
+
 Sections fold to one line with a count, and entries to one line. A tap opens an entry's sheet (a bottom sheet
 on a phone, in place on a wider screen) with its reason, whether it's confirmed, and the owner's Confirm and
 Edit. New words in an edit are sent as a `supersede`, which gives the entry a new key. The change line says
