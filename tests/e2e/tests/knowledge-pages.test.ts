@@ -50,8 +50,7 @@ const card = (page: Page, text: string) =>
 /** The page shows this entry as the marked one, scrolled into the window. */
 const expectOpened = async (page: Page, address: string) => {
   await page.waitForURL((url) => url.searchParams.get("address") === address);
-  await marked(page).waitFor();
-  expect(await marked(page).getAttribute("aria-label")).toBe(address);
+  await expect.poll(() => marked(page).getAttribute("aria-label")).toBe(address); // the page may still show the last one
   await expect
     .poll(async () => {
       const box = await marked(page).boundingBox();
