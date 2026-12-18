@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import { ChevronDown } from "lucide-react";
 import useSWR from "swr";
@@ -15,6 +15,7 @@ import { ProposalCard } from "../knowledge/proposal-card";
 import { RevisionBody } from "../knowledge/revision";
 import { knowledge } from "../knowledge/service";
 import type { TDecision, TEntry, TSpecPanel } from "../knowledge/types";
+import { useSteps } from "../steps/use-steps";
 import { useNarrow } from "../use-narrow";
 import { EntryRow } from "./entry-row";
 import { Sheet } from "./sheet";
@@ -31,6 +32,7 @@ export const SpecPanel = observer(function SpecPanel({ workspaceSlug, projectId,
     () => knowledge.specPanel(workspaceSlug, projectId, issueId),
     { shouldRetryOnError: false, revalidateOnFocus: false }
   );
+  useReloadOnSteps(issueId, mutate);
   const [isOpen, setOpen] = useState(true);
   const doc = data?.doc;
   if (!data || !doc || (!doc.entries.length && !data.proposals.length)) return null;
@@ -57,6 +59,18 @@ export const SpecPanel = observer(function SpecPanel({ workspaceSlug, projectId,
     </TapTargets.Provider>
   );
 });
+
+/** Reloads when the item's steps change on this page, since finishing one (an approval, a start) moves the baseline. */
+const useReloadOnSteps = (issueId: string, reload: () => unknown) => {
+  const steps = useSteps().steps(issueId);
+  const stamp = steps?.map((step) => `${step.id}:${step.status}:${step.updated_at}`).join(",");
+  const seen = useRef(stamp);
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = stamp;
+    if (before !== undefined && stamp !== before) void reload();
+  }, [stamp, reload]);
+};
 
 type BodyProps = { slug: string; panel: TSpecPanel; reload: () => unknown };
 

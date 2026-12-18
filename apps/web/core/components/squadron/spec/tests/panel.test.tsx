@@ -6,9 +6,11 @@
 
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { observable, runInAction } from "mobx";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { doc, entry, proposal, renderAt } from "../../knowledge/tests/fixtures";
 import type { TBaseline, TRevision, TSpecPanel } from "../../knowledge/types";
+import type { TStep } from "../../steps/types";
 
 const api = vi.hoisted(() => ({
   specPanel: vi.fn(),
@@ -20,12 +22,15 @@ vi.mock("../../knowledge/service", async (original) => ({ ...(await original<obj
 vi.mock("@/hooks/store/use-member", () => ({
   useMember: () => ({ getUserDetails: (id: string) => (id === "u1" ? { display_name: "Ana" } : undefined) }),
 }));
+const stepsOf = observable({ i1: undefined as Partial<TStep>[] | undefined });
+vi.mock("../../steps/use-steps", () => ({ useSteps: () => ({ steps: (id: "i1") => stepsOf[id] }) }));
 
 const { SpecPanel } = await import("../panel");
 
 let narrow = false;
 beforeEach(() => {
   vi.resetAllMocks();
+  runInAction(() => (stepsOf.i1 = undefined));
   narrow = false;
   window.matchMedia = vi.fn().mockImplementation(() => ({
     matches: narrow,
@@ -293,5 +298,32 @@ describe("what the owner does from the panel", () => {
     await userEvent.click(section("Must hold"));
     await userEvent.click(screen.getByRole("button", { name: "M1: Phone width first." }));
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  });
+});
+
+const plan = (status: TStep["status"]) => [{ id: "s1", status, updated_at: status }];
+
+describe("when the item's steps change on the page", () => {
+  const notReady = {
+    ok: false,
+    reasons: [{ code: "not_baselined", text: "'Approve plan' is done, but it recorded no baseline.", address: null }],
+    warnings: [],
+  };
+
+  it("reloads, so an approval below it clears the old Not ready line", async () => {
+    runInAction(() => (stepsOf.i1 = plan("pending")));
+    await open({ readiness: notReady });
+    expect(screen.getByText(/^Not ready:/)).toBeTruthy();
+    api.specPanel.mockResolvedValue(panel());
+    runInAction(() => (stepsOf.i1 = plan("done")));
+    await waitFor(() => expect(screen.queryByText(/^Not ready:/)).toBeNull());
+    expect(api.specPanel).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't reload when the steps first arrive", async () => {
+    await open();
+    runInAction(() => (stepsOf.i1 = plan("pending")));
+    await new Promise((resolve) => setTimeout(resolve, 50)); // a reload would have started
+    expect(api.specPanel).toHaveBeenCalledTimes(1);
   });
 });
