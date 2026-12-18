@@ -171,6 +171,11 @@ describe("a work item's spec", () => {
     expect(second.baseline).toBeTruthy();
     expect(second.baseline).not.toBe(first.baseline);
     expect(Date.parse(second.baselined_at ?? "")).toBeGreaterThan(Date.parse(first.baselined_at ?? ""));
+
+    // an agent's own approval leaves the baseline where the owner put it
+    const own = await agent.call<{ id: string }>("POST", steps, { title: "Approve plan", detail: "on done: baseline" });
+    expect(await agent.call("PATCH", `${steps}${own.id}/`, { status: "done" })).toMatchObject({ status: "done" });
+    expect(await spec()).toMatchObject({ baseline: second.baseline, baselined_at: second.baselined_at });
     expect(await revise({ op: "supersede", keys: ["M2"], body: "May lose a row." })).toMatchObject({
       status: "proposed",
     });

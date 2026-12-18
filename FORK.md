@@ -739,12 +739,14 @@ whatever looks the spec up creates it, once the caller is known to read the item
   later move changes either. A spec nobody has written in gets an opening revision with no operations.
   Being created in such a state, or accepted into one from intake, counts as the first move.
 - **Approvals.** The `baseline` effect sets both to the current revision and the time of the finish, each time,
-  whoever finishes the step. An `on failed:` line can't name it (400). An item's start then leaves them alone. If an approval came first and recorded nothing,
+  but only for an owner's approval: the step's actor is an owner (also when an agent finishes it to record what the
+  owner said), or an owner finishes it. Any other finish, and one set off by a wait or a merge, changes nothing, and
+  the item is `not_baselined`. An `on failed:` line can't name it (400). An item's start then leaves them alone. If an approval came first and recorded nothing,
   the start sets `baseline`, which keeps the spec from being free to edit, but leaves `baselined_at` null.
 - **What set it.** `baselined_via` says which of these set the baseline: `approval`, `start`, or `import` (the
-  spec import of a started item). `baselined_by` is whose approval it was: the step's actor when that's an
-  owner (also when an agent finished it to record what the owner said), else whoever finished it. It is null for
-  the others and for a finish set off by a wait. Both are null on a baseline from before they existed.
+  spec import of a started item). `baselined_by` is the owner whose approval it was: the step's actor when
+  that's an owner, else whoever finished it. It is null for the others. Both are null on a baseline from before they
+  existed, and an older approval may name an agent, or nobody.
 - **Closing.** A spec is `closed` while its item's state is completed or cancelled. It leaves the lists
   above, but opens by address, with `fields=spec` and in item search. Reopening the item makes it a
   `draft` again with the baseline it had.
@@ -807,7 +809,7 @@ different things get different versions. `&fields=version` answers with it alone
 
 An approval is a done step titled `Approve plan` or `Design session`, with a line `kind: design`, or with `baseline` on
 its `on done:` line. It recorded none when it finished after the doc's `baselined_at`: the item was on hold or closed,
-the effect failed or hit the hop cap, or the step has no such line (`baselines.py`). However many of these hold, the spec gets
+the approval wasn't an owner's, the effect failed or hit the hop cap, or the step has no such line (`baselines.py`). However many of these hold, the spec gets
 one row. Finishing the step again, with the effect, clears it. A step's finish time is `finished_at`, which no read
 shows; a step finished before it was kept has none and doesn't count. Readiness
 covers only what the caller may read: a question in a design they can't open doesn't show, so whoever
