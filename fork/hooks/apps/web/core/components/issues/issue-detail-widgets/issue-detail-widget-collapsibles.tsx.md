@@ -1,3 +1,3 @@
-**Edit:** imports and renders `StepsPanel` first in the widgets column
+**Edit:** imports and renders `ItemPanels` (the Spec panel, then the steps panel) first in the widgets column
 
-**Why:** The work item's steps panel sits under the description, on the page and in peek
+**Why:** The work item's spec and steps sit under the description, on the page and in peek

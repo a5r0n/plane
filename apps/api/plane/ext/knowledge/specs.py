@@ -84,12 +84,12 @@ def _follow(row):
 
     if approved_by(issue, moved_at):  # its baseline stands
         if doc.baseline_id is None:  # or it's missing: protect the spec, and record no time, so readiness still says so
-            baseline(doc, moved_at)
+            baseline(doc, moved_at, Doc.Via.START)
             Doc.objects.filter(pk=doc.pk).update(baselined_at=None)
         return
     # the first move also corrects what its item's own late "created" row recorded
     if doc.baselined_at is None or (first and doc.baselined_at <= moved_at):
-        baseline(doc, moved_at)
+        baseline(doc, moved_at, Doc.Via.START)
 
 
 def _groups(state_ids):
@@ -120,8 +120,9 @@ def _set_status(doc, issue, old_group):
     Doc.objects.filter(pk=doc.pk).update(status=status, updated_at=timezone.now())
 
 
-def baseline(doc, at):
-    """Record the revision that was current at `at`. Call it holding the doc's lock."""
+def baseline(doc, at, via, by=None):
+    """Record the revision that was current at `at`, and what set it (`via`, and `by` whose approval). Call it holding
+    the doc's lock."""
     applied = Revision.objects.filter(doc=doc, status=Revision.Status.APPLIED)
     # a move's time is in whole seconds, so what was applied within that second counts as before it
     revision = applied.filter(decided_at__lt=at + timedelta(seconds=1)).order_by("-decided_at", "-created_at").first()
@@ -137,8 +138,10 @@ def baseline(doc, at):
             decided_at=at,
         )
         revision.save(disable_auto_set_user=True)
-    record(doc, revision, at)
+    record(doc, revision, at, via, by)
 
 
-def record(doc, revision, at):
-    Doc.objects.filter(pk=doc.pk).update(baseline=revision, baselined_at=at, updated_at=timezone.now())
+def record(doc, revision, at, via, by=None):
+    Doc.objects.filter(pk=doc.pk).update(
+        baseline=revision, baselined_at=at, baselined_via=via, baselined_by=by, updated_at=timezone.now()
+    )

@@ -34,8 +34,7 @@ import {
 import { IssuePropertyActivity } from "@/components/squadron/properties/activity-property"; // squadron
 import { IssueStepActivity } from "@/components/squadron/steps/activity-step"; // squadron
 import { IssueGithubActivity } from "@/components/squadron/github/activity-github"; // squadron
-import { IssueBlockActivity } from "@/components/squadron/blocks/activity-block"; // squadron
-import { isBlockActivity } from "@/components/squadron/blocks/helpers"; // squadron
+import { isSquadronActivity, SquadronActivity } from "@/components/squadron/activity"; // squadron
 
 type TIssueActivityItem = {
   activityId: string;
@@ -56,7 +55,7 @@ export const IssueActivityItem = observer(function IssueActivityItem(props: TIss
   const componentDefaultProps = { activityId, ends };
 
   const activityField = getActivityById(activityId)?.field;
-  if (isBlockActivity(getActivityById(activityId))) return <IssueBlockActivity {...componentDefaultProps} />; // squadron
+  if (isSquadronActivity(getActivityById(activityId))) return <SquadronActivity {...componentDefaultProps} />; // squadron
   switch (activityField) {
     case null: // default issue creation
       return <IssueDefaultActivity {...componentDefaultProps} />;

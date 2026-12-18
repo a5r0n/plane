@@ -228,7 +228,7 @@ def _import(report, user):
     if issue.state and issue.state.group == specs.STARTED:  # it made its first move with an empty spec, or none
         approval_missed = Doc.Kind.SPEC in missed([issue.pk]).get(issue.pk, {})
         # an approval that recorded nothing must keep showing as missing
-        specs.record(edit.doc, revision, edit.doc.baselined_at if approval_missed else now)
+        specs.record(edit.doc, revision, edit.doc.baselined_at if approval_missed else now, Doc.Via.IMPORT)
         report.baselined = True
 
     issue.description_html = POINTER.format(address=address.doc) + issue.description_html

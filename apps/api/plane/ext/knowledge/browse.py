@@ -32,6 +32,16 @@ def waiting_on(reader, who):
     return found.filter(level=1) if who == "review" else found.filter(Q(level__isnull=True) | ~Q(level=1))
 
 
+def decider(user, slug):
+    """(a proposal as revision_data shows it) -> whether this user may decide it."""
+    me = str(user.id)
+    owner = identities.is_owner(me)
+    policy = LevelsPolicy.objects.filter(workspace__slug=slug).first()
+    # with no readable identity config nobody decides, so nobody is offered to
+    reviewer = identities.readable() and bool(policy) and me in levels.reviewers(levels.load(policy.workspace_id))
+    return lambda card: owner or (card["waits_on"] == "review" and reviewer and str(card["proposed_by"]) != me)
+
+
 def title_of(doc):
     if doc.anchor is None or doc.kind == Doc.Kind.REFERENCE:
         return doc.slug or "Charter"
@@ -196,18 +206,13 @@ class InboxEndpoint(Session, RevisionBase):
     http_method_names = ["get"]
 
     def get(self, request, slug):
-        reader, me = Reader(request.user, slug), str(request.user.id)
-        owner = identities.is_owner(me)
-        policy = LevelsPolicy.objects.filter(workspace__slug=slug).first()
-        # with no readable identity config nobody decides, so nobody is offered to
-        reviewer = identities.readable() and bool(policy) and me in levels.reviewers(levels.load(policy.workspace_id))
+        reader, decides = Reader(request.user, slug), decider(request.user, slug)
 
         def cards(who):
             found = self.rows(reader).filter(pk__in=waiting_on(reader, who).values("pk"))
             shown = revision_data(reader, found.order_by("-created_at", "id")[:LISTED])
             for card in shown:
-                own = str(card["proposed_by"]) == me
-                card["can_decide"] = owner or (who == "review" and reviewer and not own)
+                card["can_decide"] = decides(card)
             return {"total": found.count(), "results": shown}
 
         return Response({"owner": cards("owner"), "review": cards("review")})

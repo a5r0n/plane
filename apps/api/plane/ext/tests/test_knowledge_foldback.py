@@ -128,7 +128,7 @@ def test_a_later_baseline_keeps_it_listed(team, item, say):
     say(team.owner, item, WORDS)
     doc = Doc.objects.get(kind="spec", issue=item)
     first = doc.baselined_at
-    specs.baseline(doc, timezone.now() + timedelta(seconds=5))
+    specs.baseline(doc, timezone.now() + timedelta(seconds=5), Doc.Via.START)
     doc.refresh_from_db()
     assert doc.baselined_at > first
     assert texts(team.agent, item) == [WORDS]
@@ -947,7 +947,7 @@ def test_closing_an_item_created_started_keeps_its_words(team, project, states, 
     made = make_issue(project, "Started", state=states["doing"])
     tell(made, timezone.now(), verb="created")
     if approved:
-        specs.baseline(Doc.objects.get(kind="spec", issue=made), timezone.now())
+        specs.baseline(Doc.objects.get(kind="spec", issue=made), timezone.now(), Doc.Via.START)
     say(team.owner, made, WORDS)
     set_state(made, states["done"])
     assert texts(team.agent, made) == [WORDS]

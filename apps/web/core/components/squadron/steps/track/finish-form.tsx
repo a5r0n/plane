@@ -41,10 +41,16 @@ export function FinishForm({ outcome, label, onSubmit, onCancel }: Props) {
         onKeyDown={(event) => event.key === "Escape" && onCancel()}
       />
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" size="lg" onClick={onCancel}>
+        <Button type="button" variant="ghost" size="lg" className="h-11 px-4 md:h-7 md:px-2" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" variant={failed ? "error-fill" : "primary"} size="lg" disabled={blocked}>
+        <Button
+          type="submit"
+          variant={failed ? "error-fill" : "primary"}
+          size="lg"
+          className="h-11 px-4 md:h-7 md:px-2"
+          disabled={blocked}
+        >
           {label ?? (failed ? "Mark failed" : "Mark done")}
         </Button>
       </div>

@@ -17,6 +17,7 @@ import { IssueDetailWidgetButton } from "@/components/issues/issue-detail-widget
 import { useMember } from "@/hooks/store/use-member";
 import { useUser } from "@/hooks/store/user";
 // local imports
+import { useNarrow } from "../use-narrow";
 import { toastNotSaved } from "../blocks/helpers";
 import { useBlocks } from "../blocks/use-blocks";
 import { WaitOnModal } from "../blocks/wait-on-modal";
@@ -29,18 +30,6 @@ import { useSteps } from "./use-steps";
 import { YourTurnBar } from "./your-turn-bar";
 
 type Props = { workspaceSlug: string; projectId: string; issueId: string; disabled: boolean };
-
-const useNarrow = () => {
-  const query = "(max-width: 767px)"; // below Tailwind's md
-  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
-  useEffect(() => {
-    const media = window.matchMedia(query);
-    const onChange = () => setNarrow(media.matches);
-    media.addEventListener("change", onChange);
-    return () => media.removeEventListener("change", onChange);
-  }, []);
-  return narrow;
-};
 
 /** The item's path under the description; an item with no steps shows nothing. */
 export const StepsPanel = observer(function StepsPanel({ workspaceSlug, projectId, issueId, disabled }: Props) {
