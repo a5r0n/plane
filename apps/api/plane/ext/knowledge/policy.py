@@ -14,8 +14,13 @@ RULES = {
     "free": (0, "a spec while its item is being shaped, and a design during its design session"),
     "note": (0, "facts, behaviour text, notes, sources, references and incidents; prose in a design"),
     "tighten": (0, "a new Must hold, Done or Out of scope entry in a spec"),
+    "settle_done": (0, "a design's status set to settled, and nothing else, once every item that builds it is Done"),
     "item_change": (1, "a feature doc, product doc or profile change that the item's own code causes"),
     "planned": (1, "a change to a rule, decision or must hold that the approved plan or design names"),
+    "feature_forward": (
+        1,
+        "a feature's status moving forward (planned, alpha, beta, live) that an item's code causes",
+    ),
     "challenge": (1, "a challenge to a rule in a repo, project or group profile, a looser rule included"),
     "charter": (2, "the charter's rules"),
     "override": (2, "an override of a charter rule, in any doc"),
@@ -27,6 +32,8 @@ RULES = {
     "record": (2, "a Repo record, a doc's status or budget, and whatever no other rule names"),
     "policy": (2, "the levels policy itself"),
 }
+# a policy may leave these out: until it names one, the change falls under the rule it fell under before
+OPTIONAL = ("settle_done", "feature_forward")
 FIXED = ("override", "policy")  # an agent could loosen its own guardrails through these, so always L2
 
 
@@ -90,7 +97,7 @@ def check(policy):
             known = False
         if not known:
             raise PolicyError(f"reviewers: {value!r} is not a user id")
-    _has(_rules(policy["knowledge"], "knowledge", "level"), RULES, "knowledge")
+    _has(_rules(policy["knowledge"], "knowledge", "level"), [r for r in RULES if r not in OPTIONAL], "knowledge")
     for rule in policy["knowledge"]:
         if not _whole(rule["level"]) or rule["level"] not in (0, 1, 2):
             raise PolicyError(f"knowledge: {rule['id']}: a level is 0, 1 or 2")

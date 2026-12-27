@@ -740,3 +740,56 @@ def test_an_archived_project_gets_no_row(team, other_project):
     Project.objects.filter(pk=other_project.pk).update(archived_at=timezone.now())
     ok(team.owner.propose("charter", ADD), "applied")
     assert [row.project.identifier for row in rows()] == ["EP"]
+
+
+# leaving some lines out
+
+
+def test_an_accept_can_leave_lines_out_and_they_go_back_with_a_note(team):  # noqa: F811
+    keep, drop = {**ADD, "body": "Say why."}, {**ADD, "body": "Say it twice."}
+    pk = ok(team.agent.propose("charter", keep, drop, {**ADD, "body": "Say how."}))["id"]
+    response = team.owner.decide(pk, leave_out=[1], note="Not twice.")
+    assert response.status_code == 200, response.content
+    data = response.json()
+    assert data["status"] == "applied" and [op["body"] for op in data["operations"]] == ["Say why.", "Say how."]
+    bodies = set(Entry.objects.filter(doc__kind="charter").values_list("body", flat=True))
+    assert bodies == {"Say why.", "Say how."}
+    back = Revision.objects.exclude(pk=pk).get()
+    assert (back.status, back.note, back.created_by_id, back.decided_by_id) == (
+        "rejected",
+        "Not twice.",
+        team.agent.user.id,
+        team.owner.user.id,
+    )
+    assert [op["body"] for op in back.operations] == ["Say it twice."] and back.reason == "Because."
+    assert str(back.pk) in team.agent.list(status="rejected")
+
+
+@pytest.mark.parametrize(
+    "more, text",
+    [
+        ({"leave_out": [1]}, "needs a note"),
+        ({"leave_out": [1], "note": "  "}, "needs a note"),
+        ({"leave_out": [5], "note": "No."}, "doesn't have"),
+        ({"leave_out": [0, 1], "note": "No."}, "reject it instead"),
+        ({"leave_out": [1, 1], "note": "No."}, "twice"),
+        ({"leave_out": "1", "note": "No."}, "list of operation indexes"),
+        ({"leave_out": [True], "note": "No."}, "list of operation indexes"),
+    ],
+)
+def test_a_bad_leave_out_changes_nothing(team, more, text):  # noqa: F811
+    pk = ok(team.agent.propose("charter", ADD, {**ADD, "body": "Say how."}))["id"]
+    refused(team.owner.decide(pk, **more), text)
+    assert Revision.objects.get().status == "proposed" and not Entry.objects.exists()
+
+
+def test_lines_that_cant_apply_alone_leave_it_whole(team, workspace):  # noqa: F811
+    (old,) = charter(workspace, "Old rule.")
+    swap = {"op": "supersede", "keys": [old.key], "body": "New rule."}
+    pk = ok(team.agent.propose("charter", swap, ADD))["id"]
+    old.reason = "Changed since."
+    old.save()
+    response = team.owner.decide(pk, leave_out=[1], note="Only the swap.")
+    assert response.status_code == 409, response.content
+    row = Revision.objects.get()
+    assert (row.status, len(row.operations)) == ("proposed", 2)

@@ -27,6 +27,7 @@ log = logging.getLogger("plane.ext.knowledge")
 FIELDS = ("address", "reason", "operations", "cause", "challenge", "item", "plan")
 CHALLENGE = ("rule", "why", "alternative", "improves")
 JUDGED = {"planned", "challenge"}  # level 1 only if the proposer's claim is true, so somebody judges it
+REVIEWED = JUDGED | {"feature_forward"}  # never applied by a merge alone: a reviewer or an owner decides these
 
 
 class Conflict(Exception):
@@ -113,7 +114,7 @@ def propose(request, reader, writer, workspace, body):
         done = edit.run(body.get("operations"))
         if named:
             _is_about(named, edit)
-        judge = levels.Judge(edit, free, item, plan is not None, rule)
+        judge = levels.Judge(edit, free, item, plan is not None, rule, policy)
         rules = judge.rules(done)
         level = levels.level(rules, policy, judge.reworded)
         if decider is None:
@@ -213,16 +214,54 @@ def _pending(pk):
     return revision
 
 
-def accept(request, writer, pk, as_owner):
-    """Apply a proposed revision as it was proposed, or raise and leave it proposed."""
+def accept(request, writer, pk, as_owner, leave_out=None, note=None):
+    """Apply a proposed revision as it was proposed, or raise and leave it proposed. `leave_out` names operations,
+    by index, that go back to the proposer as a rejected revision with `note`; the rest apply."""
+    left = _left_out(leave_out, note)
     with transaction.atomic():
         revision = _pending(pk)
         if not as_owner:
             _reviewable(revision, request.user.id)
+        if left:
+            _split(revision, left, note.strip(), request.user.id)
         applied = _apply(revision, writer, request.user.id, as_owner, request.user.id, request)
+        if left and not applied:
+            transaction.set_rollback(True)  # leave it whole, as it was proposed
     if not applied:
         raise Denied("this now needs the owner: what it changes has changed level since it was proposed")
     return revision
+
+
+def _left_out(leave_out, note):
+    """The operation indexes to leave out, checked against nothing but their shape."""
+    if leave_out is None or leave_out == []:
+        return set()
+    if not isinstance(leave_out, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in leave_out):
+        raise RevisionError("leave_out is a list of operation indexes")
+    if len(set(leave_out)) != len(leave_out):
+        raise RevisionError("leave_out names an operation twice")
+    if not isinstance(note, str) or not note.strip():
+        raise RevisionError("leaving lines out needs a note, which goes back with them")
+    return set(leave_out)
+
+
+def _split(revision, left, note, decider):
+    """Keep the operations not left out on `revision`; save the rest as a rejected revision of the same proposal."""
+    count = len(revision.operations)
+    if any(i < 0 or i >= count for i in left):
+        raise RevisionError(f"leave_out names an operation it doesn't have: it has {count}")
+    if len(left) == count:
+        raise RevisionError("that leaves out every operation: reject it instead")
+    kept = [op for i, op in enumerate(revision.operations) if i not in left]
+    rest = Revision.objects.get(pk=revision.pk)
+    projects = list(revision.projects.all())
+    rest.pk, rest.id = None, None
+    rest.operations = [op for i, op in enumerate(revision.operations) if i in left]
+    rest.status, rest.note = Revision.Status.REJECTED, note
+    rest.decided_by_id, rest.decided_at = decider, timezone.now()
+    rest.save(disable_auto_set_user=True)  # still the proposer's
+    rest.projects.set(projects)
+    revision.operations = kept
 
 
 def _apply(revision, writer, decider, as_owner, actor_id, request=None):
@@ -241,7 +280,7 @@ def _apply(revision, writer, decider, as_owner, actor_id, request=None):
     if [op["result"]["before"] for op in done] != shown:
         raise Conflict("what this revision changes has changed since it was proposed: propose it again")
     if not as_owner:
-        judge = levels.Judge(edit, free, revision.item, _still_planned(revision), revision.challenged)
+        judge = levels.Judge(edit, free, revision.item, _still_planned(revision), revision.challenged, policy)
         rules = judge.rules(done)
         level = levels.level(rules, policy, judge.reworded)
         if level not in (0, 1):
@@ -295,7 +334,7 @@ def apply_with_merge(issue_id, actor_id):
         try:
             with transaction.atomic():
                 revision = _pending(pk)
-                if JUDGED & set(revision.rules):
+                if REVIEWED & set(revision.rules):
                     continue
                 writer = Reader(revision.created_by, revision.workspace.slug, writing=True)
                 _apply(revision, writer, None, False, actor_id)
