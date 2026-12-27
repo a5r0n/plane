@@ -40,6 +40,13 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+/** Opens an entry's row, as a tap on its sentence does. */
+const openRow = async (address: string) => {
+  const row = await screen.findByRole("article", { name: address });
+  await userEvent.click(within(row).getByRole("button", { expanded: false }));
+  return row;
+};
+
 const openAt = (address: string, page: Partial<TPage>) => {
   api.page.mockResolvedValue({ address, owner: false, ...page });
   return renderAt(`/acme/knowledge/?address=${encodeURIComponent(address)}`, <AddressPage />);
@@ -94,6 +101,9 @@ describe("the address page", () => {
     cleanup();
     openAt("charter", { doc: doc(entries), owner: true });
     api.confirm.mockResolvedValue({});
+    await openRow("charter#R1");
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    await openRow("charter#R2");
     await userEvent.click(await screen.findByRole("button", { name: "Confirm" }));
     expect(api.confirm).toHaveBeenCalledWith("acme", "charter#R2");
     await waitFor(() => expect(api.page).toHaveBeenCalledTimes(3));
@@ -101,8 +111,8 @@ describe("the address page", () => {
 
   it("says where a fact is from, next to its Confirm", async () => {
     const from = { item: null, comment: null, step: null, source: "The console, see charter#R2" };
-    openAt("charter#R1", { doc: doc([entry({ kind: "fact", confirmed: false, from })]), owner: true });
-    const card = await screen.findByRole("article");
+    openAt("charter", { doc: doc([entry({ kind: "fact", confirmed: false, from })]), owner: true });
+    const card = await openRow("charter#R1");
     expect(card.textContent).toContain("Where it's from: The console, see charter#R2");
     expect(within(card).getByRole("link", { name: "charter#R2" })).toBeTruthy();
     expect(within(card).getByRole("button", { name: "Confirm" })).toBeTruthy();
@@ -111,6 +121,7 @@ describe("the address page", () => {
   it("shows why a Confirm was refused", async () => {
     openAt("charter", { doc: doc([entry({ confirmed: false })]), owner: true });
     api.confirm.mockRejectedValue({ error: "only an owner account confirms" });
+    await openRow("charter#R1");
     await userEvent.click(await screen.findByRole("button", { name: "Confirm" }));
     expect((await screen.findByRole("alert")).textContent).toBe("only an owner account confirms");
   });
@@ -233,10 +244,11 @@ describe("a project's knowledge", () => {
       ],
     });
     renderAt("/acme/projects/p1/knowledge/", <KnowledgeIndex />);
-    const inbox = await screen.findByRole("link", { name: "Inbox: 2 waiting on you" });
+    const inbox = await screen.findByRole("link", { name: "Open inbox" });
     expect(inbox.getAttribute("href")).toBe("/acme/knowledge/inbox/");
     expect(api.index).toHaveBeenCalledWith("acme", "p1");
     expect(screen.getAllByRole("heading", { level: 2 }).map((one) => one.textContent)).toEqual([
+      "Waits on you",
       "Product",
       "Features",
       "Charter",
@@ -249,5 +261,166 @@ describe("a project's knowledge", () => {
     expect(within(steps).getByRole("link", { name: "Blocks" })).toBeTruthy();
     expect(within(steps).queryByRole("link", { name: "Lost" })).toBeNull();
     expect(screen.getByRole("link", { name: "Lost" })).toBeTruthy();
+  });
+});
+
+describe("an entry at a glance", () => {
+  it("shows only its sentence and key until it is opened", async () => {
+    const one = entry({ address: "project:EP/product#F3", body: "It plans work.", confirmed: false, kind: "fact" });
+    openAt("project:EP/product", { doc: doc([one], { address: "project:EP/product" }), owner: true });
+    const row = await screen.findByRole("article", { name: "project:EP/product#F3" });
+    expect(within(row).getByText("It plans work.")).toBeTruthy();
+    expect(within(row).getByText("F3")).toBeTruthy();
+    expect(within(row).queryByRole("link")).toBeNull();
+    expect(within(row).queryByRole("button", { name: "Confirm" })).toBeNull();
+    // the mark is a dot, named for a screen reader, not a badge
+    expect(within(row).getByText("Not confirmed").className).toContain("sr-only");
+    await openRow("project:EP/product#F3");
+    expect(within(row).getByRole("link", { name: "project:EP/product#F3" })).toBeTruthy();
+    expect(within(row).getByText("fact")).toBeTruthy();
+    for (const name of ["Confirm", "Suggest a fix", "Copy address"])
+      expect(within(row).getByRole("button", { name }).className).toContain("h-11");
+    const history = within(row).getByRole("link", { name: "History" });
+    expect(history.getAttribute("href")).toBe("/acme/knowledge/?address=project%3AEP%2Fproduct%23F3");
+    expect(within(row).getByRole("button", { expanded: true }).className).toContain("min-h-11");
+  });
+
+  it("offers Confirm only to an owner, and Suggest a fix to anyone", async () => {
+    openAt("charter", { doc: doc([entry({ confirmed: false })]) });
+    await openRow("charter#R1");
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Suggest a fix" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Waits on you" })).toBeNull();
+  });
+});
+
+const index = (fields: object = {}) => ({
+  owner: true,
+  waiting: { owner: 6, review: 1, groups: { status: 1, retire: 2, read: 3 } },
+  product: doc(
+    [
+      entry({ address: "project:EP/product#F1", body: "First.", confirmed: false }),
+      entry({ address: "project:EP/product#F2", body: "Second.", confirmed: true }),
+      entry({ address: "project:EP/product#F3", body: "Third.", confirmed: false }),
+    ],
+    { address: "project:EP/product", sections: ["Rules"] }
+  ),
+  features: [],
+  docs: [],
+  ...fields,
+});
+
+describe("the Waits on you box", () => {
+  it("counts the inbox by group and this page's unconfirmed entries", async () => {
+    api.index.mockResolvedValue(index());
+    renderAt("/acme/projects/p1/knowledge/", <KnowledgeIndex />);
+    const box = await screen.findByRole("region", { name: "Waits on you" });
+    expect(box.textContent).toContain("6 proposals in your inbox");
+    expect(box.textContent).toContain("1 status change, 2 retirements and 3 to read; 1 waiting on a review");
+    expect(box.textContent).toContain("2 entries on this page are not confirmed");
+    expect(within(box).getByRole("button", { name: "Go through them" }).className).toContain("h-11");
+  });
+
+  it("is only the owner's", async () => {
+    api.index.mockResolvedValue(index({ owner: false }));
+    renderAt("/acme/projects/p1/knowledge/", <KnowledgeIndex />);
+    expect(await screen.findByRole("link", { name: /Inbox: 6 waiting on the owner/ })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Waits on you" })).toBeNull();
+  });
+});
+
+describe("going through the unconfirmed entries", () => {
+  it("walks them one at a time, with Confirm, Suggest a fix and Skip, and nothing that confirms many", async () => {
+    api.index.mockResolvedValue(index());
+    api.confirm.mockResolvedValue({});
+    renderAt("/acme/projects/p1/knowledge/", <KnowledgeIndex />);
+    await userEvent.click(await screen.findByRole("button", { name: "Go through them" }));
+    const walk = screen.getByRole("region", { name: "Go through them" });
+    expect(walk.textContent).toContain("1 of 2 not confirmed");
+    expect(within(walk).getByText("First.")).toBeTruthy();
+    expect(within(walk).getByText(/^project:EP\/product#F1$/)).toBeTruthy();
+    expect(within(walk).queryByText("Second.")).toBeNull();
+    expect(screen.getAllByRole("button", { name: /confirm/i }).map((one) => one.textContent)).toEqual(["Confirm"]);
+    await userEvent.click(within(walk).getByRole("button", { name: "Skip" }));
+    expect(walk.textContent).toContain("2 of 2 not confirmed");
+    expect(within(walk).getByText("Third.")).toBeTruthy();
+    await userEvent.click(within(walk).getByRole("button", { name: "Confirm" }));
+    expect(api.confirm.mock.calls).toEqual([["acme", "project:EP/product#F3"]]);
+    expect(within(walk).getByRole("button", { name: "Suggest a fix" })).toBeTruthy();
+  });
+});
+
+describe("the inbox in groups", () => {
+  const status = (id: string, address: string) =>
+    proposal({
+      id,
+      address,
+      group: "status",
+      operations: [{ op: "feature", status: "live", before: { status: "planned" }, touches: [] }],
+    });
+  const retire = proposal({
+    id: "t1",
+    address: "project:VR/profile",
+    group: "retire",
+    operations: [{ op: "retire", key: "F1", before: { F1: { body: "A test note." } }, touches: ["F1"] }],
+  });
+  const rules = proposal({
+    id: "w1",
+    group: "read",
+    operations: [
+      { ...add("Say why."), reason: "It helps." },
+      { ...add("Say it twice."), reason: "Twice is clearer." },
+    ],
+  });
+  const open = (owner: TInbox["owner"]["results"]) => {
+    api.inbox.mockResolvedValue({ owner: waiting(owner), review: waiting() });
+    return renderAt("/acme/knowledge/inbox/", <KnowledgeInbox />);
+  };
+
+  it("puts status changes first, then retirements, then what needs reading", async () => {
+    open([rules, retire, status("s1", "feature:EP/steps")]);
+    const groups = await screen.findAllByRole("region");
+    expect(groups.map((one) => one.getAttribute("aria-label"))).toEqual(["Status changes", "Retirements"]);
+    expect(within(groups[0]).getByText(/planned → live/)).toBeTruthy();
+    expect(within(groups[1]).getByText("A test note.").tagName).toBe("S");
+    expect(screen.getByRole("heading", { name: "Read before you accept · 1" })).toBeTruthy();
+    expect(within(groups[0]).getByRole("checkbox").closest("label")?.className).toContain("min-h-11");
+  });
+
+  it("accepts the ticked ones of a group, and keeps the others", async () => {
+    open([status("s1", "feature:EP/steps"), status("s2", "feature:EP/paths")]);
+    api.decide.mockResolvedValue({});
+    const group = await screen.findByRole("region", { name: "Status changes" });
+    await userEvent.click(within(group).getByRole("checkbox", { name: "Include feature:EP/paths" }));
+    await userEvent.click(within(group).getByRole("button", { name: "Accept 1" }));
+    expect(api.decide.mock.calls).toEqual([["acme", "s1", { decision: "accept" }]]);
+  });
+
+  it("says why a line of a group was refused, and keeps it", async () => {
+    open([status("s1", "feature:EP/steps"), status("s2", "feature:EP/paths")]);
+    api.decide.mockImplementation((_slug: string, id: string) =>
+      id === "s2" ? Promise.reject({ error: "what it changes has changed" }) : Promise.resolve({})
+    );
+    const group = await screen.findByRole("region", { name: "Status changes" });
+    await userEvent.click(within(group).getByRole("button", { name: "Accept all 2" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("what it changes has changed");
+  });
+
+  it("opens rules as sentences with their reasons, and sends the unticked lines back with a note", async () => {
+    open([rules]);
+    api.decide.mockResolvedValue({});
+    const card = await screen.findByRole("article", { name: "Proposal for charter" });
+    expect(within(card).getByText("Say it twice.")).toBeTruthy();
+    expect(within(card).getByText("Twice is clearer.")).toBeTruthy();
+    await userEvent.click(within(card).getByRole("checkbox", { name: "Include line 2" }));
+    const accept = within(card).getByRole("button", { name: "Accept 1 of 2" }) as HTMLButtonElement;
+    expect(accept.disabled).toBe(true);
+    await userEvent.type(within(card).getByRole("textbox", { name: "Note for the lines left out" }), "Once is enough.");
+    await userEvent.click(accept);
+    expect(api.decide).toHaveBeenCalledWith("acme", "w1", {
+      decision: "accept",
+      leave_out: [1],
+      note: "Once is enough.",
+    });
   });
 });

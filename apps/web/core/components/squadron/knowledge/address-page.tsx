@@ -4,6 +4,7 @@
  * See the LICENSE file for details.
  */
 
+import { useState } from "react";
 import { observer } from "mobx-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
@@ -11,6 +12,7 @@ import useSWR from "swr";
 import { useMember } from "@/hooks/store/use-member";
 import { itemPath } from "./addresses";
 import { Entries, EntryCard } from "./entry";
+import { GoThrough, WaitsOnYou } from "./go-through";
 import { History } from "./history";
 import { LinkedText } from "./linked-text";
 import { Chip, Column, Notice, Section, words } from "./parts";
@@ -74,6 +76,7 @@ function Doc({ page, doc, reload }: { page: TPage; doc: NonNullable<TPage["doc"]
   const { workspaceSlug = "" } = useParams();
   const { entry, items } = page;
   const named = page.address.includes("#");
+  const [walking, setWalking] = useState(false);
   return (
     <>
       <header className="flex min-w-0 flex-col gap-1">
@@ -88,6 +91,13 @@ function Doc({ page, doc, reload }: { page: TPage; doc: NonNullable<TPage["doc"]
           </span>
         )}
       </header>
+      {page.owner && (
+        <WaitsOnYou
+          unconfirmed={doc.entries.filter((one) => !one.confirmed).length}
+          onGoThrough={() => setWalking(true)}
+        />
+      )}
+      {walking && <GoThrough entries={doc.entries} onChanged={reload} onClose={() => setWalking(false)} />}
       {named && !entry && <Notice>{page.address} doesn't exist. This is the doc it would be in.</Notice>}
       {entry && entry.status !== "active" && <EntryCard entry={entry} marked />}
       {doc.entries.length ? (

@@ -6,7 +6,14 @@
 
 import type { TOperation } from "./types";
 
-export type TChange = { label: string; address?: string; before: string | null; after: string | null };
+/** `retire` shows struck through and `status` as one line from the old status to the new one. */
+export type TChange = {
+  label: string;
+  address?: string;
+  before: string | null;
+  after: string | null;
+  shape?: "retire" | "status";
+};
 
 const named = (value: string) => value.replaceAll("_", " ");
 
@@ -49,7 +56,9 @@ export const changesOf = ({ op, before, touches: _touches, ...fields }: TOperati
       .map((label) => ({ label, before: old[label] ?? null, after: now[label] ?? null }));
   }
   if (!ENTRY_OPS.has(op))
-    return Object.entries(fields).map(([name, value]) => {
+    return Object.entries(fields).map(([name, value]): TChange => {
+      if ((op === "doc" || op === "feature") && name === "status")
+        return { label: `${named(op)}: status`, before: show(before?.status), after: show(value), shape: "status" };
       // add_projects changes `projects`; a spec's add and remove change its `changes`
       const held = op === "changes" ? "changes" : name.replace(/^(add|remove)_/, "");
       return { label: `${named(op)}: ${named(name)}`, before: show(before?.[held]), after: show(value) };
@@ -62,6 +71,7 @@ export const changesOf = ({ op, before, touches: _touches, ...fields }: TOperati
       address: `${doc}#${key}`,
       before: show(state.body),
       after: null,
+      shape: "retire" as const,
     }));
 
   const { key: _key, keys: _keys, kind, section, ...values } = fields;
