@@ -147,7 +147,8 @@ class Judge:
         was = before.get("status", "planned")
         if op.get("status", was) != was:
             now = op["status"]
-            forward = was in FORWARD and now in FORWARD and FORWARD.index(now) > FORWARD.index(was)
+            # a feature made in this revision had no status to move forward from
+            forward = bool(before) and was in FORWARD and now in FORWARD and FORWARD.index(now) > FORWARD.index(was)
             forward = forward and self.item is not None and "feature_forward" in self.named
             found.add("feature_forward" if forward else "feature_status")
         if set(op) - {"op", "result", "status"} or not found:

@@ -824,6 +824,10 @@ def test_a_features_status_moving_forward_waits_on_its_review(team, world):  # n
     held(team, team.agent.propose(steps, {"op": "feature", "status": "live"}, item=item), "feature_status")
     lands(team.agent.propose("feature:EP/paths", {"op": "feature", "status": "live", "name": "P"}, item=item),
           1, "item_change", "feature_forward")  # fmt: skip
+    # a new feature made at a later status moved nothing forward
+    assert not Feature.objects.filter(slug="glance").exists()
+    held(team, team.agent.propose("feature:EP/glance", {"op": "feature", "status": "live", "name": "G"}, item=item),
+         "item_change", "feature_status")  # fmt: skip
 
 
 def test_a_forward_status_is_not_applied_by_the_merge_alone(team, world, path):  # noqa: F811

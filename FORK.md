@@ -996,7 +996,7 @@ apply; the policy says their levels. Those below are the ones while there is no 
 
 A design's builders are the items its item is implemented by and its item's sub-items. `settle_done` needs at
 least one Done and every other closed, cancelled ones aside. A feature moving back, or to deprecated or removed,
-stays `feature_status`. A policy may leave out `settle_done` and `feature_forward` (`OPTIONAL`): until it names
+stays `feature_status`, as does a feature made at a later status in the same revision. A policy may leave out `settle_done` and `feature_forward` (`OPTIONAL`): until it names
 one, a change falls under the rule it fell under before, so adding a rule to the code lowers nothing until an
 owner accepts it. Both are judged when the change is proposed, so a proposal keeps the level it was given.
 
