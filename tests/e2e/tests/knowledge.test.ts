@@ -383,3 +383,83 @@ describe("an item's foldback list", () => {
     expect(await agent.call("GET", `${path}steps/${step.id}/`)).toMatchObject({ status: "done" });
   });
 });
+
+describe("two status changes that skip the owner, and a partial accept", () => {
+  const agent = new ApiClient(stack.agentKey, stack.workspaceSlug);
+  const project = `projects/${stack.projectId}/`;
+  const revisions = "knowledge/revisions/";
+  type Judged = Revision & { level: number | null; rules: string[]; operations: object[] };
+  const propose = (who: ApiClient, address: string, operations: object[], more = {}) =>
+    who.call<Judged>("POST", revisions, { address, reason: "It shipped.", operations, ...more });
+  const create = async (name: string, more = {}) => {
+    const item = await api.call<{ id: string; sequence_id: number }>("POST", `${project}work-items/`, {
+      name,
+      ...more,
+    });
+    return { ...item, key: `E2E-${item.sequence_id}` };
+  };
+  const policy = (extra: Record<string, number>) => ({
+    merge: ["production", "safety_checks", "not_approved", "owner_merges"].map((id) => rule(id)),
+    l0: { repos: ["docs"], paths: ["docs/"], max_lines: 99, rules: [] },
+    reviewers: [],
+    knowledge: Object.entries({ ...LEVELS, ...extra }).map(([id, level]) => rule(id, { level })),
+  });
+
+  it("keeps today's levels until the policy names the new rules, then lowers only those two", async () => {
+    expect(await propose(api, "levels", [{ op: "levels", policy: policy({}) }])).toMatchObject({ status: "applied" });
+    expect(await propose(api, "feature:E2E/glance", [{ op: "feature", name: "Glance" }])).toMatchObject({
+      status: "applied",
+    });
+    const item = await create("Ships Glance");
+    const forward = [{ op: "feature", status: "beta" }];
+    expect(await propose(agent, "feature:E2E/glance", forward, { item: item.key })).toMatchObject({
+      waits_on: "owner",
+      rules: ["feature_status"],
+    });
+
+    const named = policy({ settle_done: 0, feature_forward: 1 });
+    expect(await propose(api, "levels", [{ op: "levels", policy: named }])).toMatchObject({ status: "applied" });
+    expect(await propose(agent, "feature:E2E/glance", forward, { item: item.key })).toMatchObject({
+      waits_on: "review",
+      rules: ["feature_forward"],
+    });
+    const back = [{ op: "feature", status: "deprecated" }];
+    expect(await propose(agent, "feature:E2E/glance", back, { item: item.key })).toMatchObject({
+      waits_on: "owner",
+      rules: ["feature_status"],
+    });
+
+    const states = await api.call<{ results: { id: string; group: string }[] }>("GET", `${project}states/`);
+    const done = states.results.find((state) => state.group === "completed")?.id;
+    const idea = await create("An idea");
+    expect(await propose(api, `${idea.key}/design`, [{ op: "doc", summary: "How it's built." }])).toMatchObject({
+      status: "applied",
+    });
+    await create("Its only part", { parent: idea.id, state: done });
+    expect(await propose(agent, `${idea.key}/design`, [{ op: "doc", status: "settled" }])).toMatchObject({
+      status: "applied",
+      level: 0,
+      rules: ["note", "settle_done"],
+    });
+  });
+
+  it("applies the ticked lines and sends the rest back with the note", async () => {
+    const lines = ["Name the owner.", "Name the owner twice."].map((body) => ({
+      op: "add",
+      kind: "rule",
+      section: "Rules",
+      body,
+      reason: "So it's clear.",
+    }));
+    const proposed = await propose(agent, "charter", lines);
+    expect(proposed).toMatchObject({ waits_on: "owner" });
+    const decide = `${revisions}${proposed.id}/decide/`;
+    await expect(api.call("POST", decide, { decision: "accept", leave_out: [1] })).rejects.toThrow(/400 .*note/);
+    const kept = await api.call<Judged>("POST", decide, { decision: "accept", leave_out: [1], note: "Once." });
+    expect(kept).toMatchObject({ status: "applied", operations: [{ body: "Name the owner." }] });
+    const back = await agent.call<{ results: (Judged & { note: string })[] }>("GET", `${revisions}?status=rejected`);
+    expect(back.results.find((row) => row.note === "Once.")).toMatchObject({
+      operations: [{ body: "Name the owner twice." }],
+    });
+  });
+});

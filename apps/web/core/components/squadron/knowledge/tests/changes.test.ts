@@ -46,7 +46,22 @@ describe("changesOf", () => {
 
   it("shows what a retirement takes away", () => {
     const op = { op: "retire", key: "R1", before: { R1: was }, touches: ["R1"] };
-    expect(changesOf(op, "charter")).toEqual([{ label: "Retire", address: "charter#R1", before: "Old.", after: null }]);
+    expect(changesOf(op, "charter")).toEqual([
+      { label: "Retire", address: "charter#R1", before: "Old.", after: null, shape: "retire" },
+    ]);
+  });
+
+  it("shows a status change as one line from the old status to the new one", () => {
+    const op = { op: "feature", status: "live", before: { status: "planned" }, touches: [] };
+    expect(changesOf(op, "feature:EP/steps")).toEqual([
+      { label: "feature: status", before: "planned", after: "live", shape: "status" },
+    ]);
+    const settle = { op: "doc", status: "settled", before: { status: "drafting", summary: "" }, touches: [] };
+    expect(changesOf(settle, "EP-1/design")[0]).toMatchObject({
+      before: "drafting",
+      after: "settled",
+      shape: "status",
+    });
   });
 
   it("shows a record's fields, its added projects against those it has", () => {

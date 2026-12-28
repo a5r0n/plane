@@ -185,7 +185,9 @@ describe("the owner answers from the inbox", () => {
     expect(await entryAt(first)).toMatchObject({ body: fact.body, confirmed: true });
     await page.goto(path(first));
     await expectOpened(page, first);
-    await marked(page).getByText("Confirmed", { exact: true }).waitFor();
+    // a confirmed entry carries no mark
+    await marked(page).getByText(fact.body).waitFor();
+    expect(await marked(page).getByText("Not confirmed").count()).toBe(0);
     const query = new URLSearchParams({ since, field: "knowledge" });
     const feed = await agent.call<{ results: { new_identifier: string; project: string }[] }>(
       "GET",

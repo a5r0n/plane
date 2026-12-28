@@ -32,6 +32,30 @@ def waiting_on(reader, who):
     return found.filter(level=1) if who == "review" else found.filter(Q(level__isnull=True) | ~Q(level=1))
 
 
+GROUPS = ("status", "retire", "read")  # how much reading a proposal takes, least first
+
+
+def _only_status(op):
+    return set(op) - {"op", "result"} == {"status"}
+
+
+def group_of(operations):
+    """`status` when it only moves statuses, `retire` when it only retires entries, else `read`."""
+    if operations and all(op["op"] in ("doc", "feature") and _only_status(op) for op in operations):
+        return "status"
+    if operations and all(op["op"] == "retire" for op in operations):
+        return "retire"
+    return "read"
+
+
+def counted(found):
+    """How many of these revisions fall in each group."""
+    counts = dict.fromkeys(GROUPS, 0)
+    for operations in found.values_list("operations", flat=True):
+        counts[group_of(operations)] += 1
+    return counts
+
+
 def decider(user, slug):
     """(a proposal as revision_data shows it) -> whether this user may decide it."""
     me = str(user.id)
@@ -92,7 +116,10 @@ class IndexEndpoint(Session, KnowledgeBase):
         return Response(
             {
                 "owner": identities.is_owner(request.user.id),
-                "waiting": {who: waiting_on(reader, who).count() for who in ("owner", "review")},
+                "waiting": {
+                    **{who: waiting_on(reader, who).count() for who in ("owner", "review")},
+                    "groups": counted(waiting_on(reader, "owner")),
+                },
                 "product": product and doc_data(reader, product),
                 "features": [
                     {
@@ -210,9 +237,11 @@ class InboxEndpoint(Session, RevisionBase):
 
         def cards(who):
             found = self.rows(reader).filter(pk__in=waiting_on(reader, who).values("pk"))
-            shown = revision_data(reader, found.order_by("-created_at", "id")[:LISTED])
-            for card in shown:
+            rows = list(found.order_by("-created_at", "id")[:LISTED])
+            shown = revision_data(reader, rows)
+            for card, revision in zip(shown, rows, strict=True):
                 card["can_decide"] = decides(card)
-            return {"total": found.count(), "results": shown}
+                card["group"] = group_of(revision.operations)
+            return {"total": found.count(), "results": shown, "groups": counted(found)}
 
         return Response({"owner": cards("owner"), "review": cards("review")})

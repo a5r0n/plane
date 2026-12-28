@@ -55,8 +55,12 @@ export type TRevision = {
   created_at: string;
 };
 
-export type TProposal = TRevision & { can_decide: boolean };
-export type TWaiting = { total: number; results: TProposal[] };
+/** How much reading a proposal takes: only statuses, only retirements, or anything else. */
+export type TGroup = "status" | "retire" | "read";
+export type TGroupCounts = Record<TGroup, number>;
+
+export type TProposal = TRevision & { can_decide: boolean; group?: TGroup };
+export type TWaiting = { total: number; results: TProposal[]; groups?: TGroupCounts };
 export type TInbox = { owner: TWaiting; review: TWaiting };
 
 export type TFeatureRow = {
@@ -71,7 +75,7 @@ export type TDocRow = { address: string; kind: string; title: string; summary: s
 
 export type TIndex = {
   owner: boolean;
-  waiting: { owner: number; review: number };
+  waiting: { owner: number; review: number; groups?: TGroupCounts };
   product: Omit<TDoc, "title"> | null;
   features: TFeatureRow[];
   docs: TDocRow[];
@@ -116,4 +120,7 @@ export type TSpecPanel = {
 export type TProposalInput = { address: string; reason: string; operations: Record<string, unknown>[] };
 
 export type TRevisionPage = { results: TRevision[]; next_cursor: string; next_page_results: boolean };
-export type TDecision = { decision: "accept" } | { decision: "reject"; note: string };
+/** An accept may leave operations out, by index: they go back to the proposer with the note. */
+export type TDecision =
+  | { decision: "accept"; leave_out?: number[]; note?: string }
+  | { decision: "reject"; note: string };

@@ -126,7 +126,7 @@ function EntryDetail({ entry, doc, owner, onChanged }: DetailProps) {
 type EditProps = { entry: TEntry; doc: string; onDone: () => unknown; onCancel: () => void };
 
 /** The owner's change to an entry. New words replace the entry with a new one, as the server requires. */
-function EditForm({ entry, doc, onDone, onCancel }: EditProps) {
+export function EditForm({ entry, doc, onDone, onCancel }: EditProps) {
   const { workspaceSlug = "" } = useParams();
   const [body, setBody] = useState(entry.body);
   const [why, setWhy] = useState(entry.reason);

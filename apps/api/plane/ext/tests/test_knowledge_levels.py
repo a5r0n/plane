@@ -348,7 +348,7 @@ def test_what_an_items_code_changes_waits_on_its_review(team, world, other_proje
     # an item doesn't lower what binds others
     held(team, team.agent.propose(PROFILE, RULE, item=item), "rule")
     held(team, team.agent.propose("repo:api/profile", {"op": "repo", "owner_merges": True}, item=item), "record")
-    held(team, team.agent.propose("feature:EP/steps", {"op": "feature", "status": "live"}, item=item),
+    held(team, team.agent.propose("feature:EP/steps", {"op": "feature", "status": "deprecated"}, item=item),
          "feature_status")  # fmt: skip
     assert made["id"] in team.wingman.list(item=item, status="proposed")
     other = make_issue(other_project, "Elsewhere")
@@ -760,3 +760,123 @@ def test_only_an_item_under_a_spec_or_design_decides_it(team, world, project, sa
     for other in (world.issue, below, builder):
         lands(team.agent.propose(design, settle, item=f"EP-{other.sequence_id}"), 1, "note", "item_change")
     lands(team.agent.propose(spec, goal, item=f"EP-{below.sequence_id}", plan=plan), 1, "planned")
+
+
+# two status changes that skip the owner
+
+
+SETTLE = {"op": "doc", "status": "settled"}
+
+
+def designed(project, status="approved", *states, linked=True):
+    """An idea with a design, built by one item per state: linked with implemented_by, or as its sub-items."""
+    idea = make_issue(project, "Idea")
+    Doc.objects.create(workspace=project.workspace, kind="design", issue=idea, status=status)
+    for group in states:
+        state, _ = State.objects.get_or_create(name=group, project=project, workspace=project.workspace, group=group)
+        if linked:
+            builder = make_issue(project, "Builder", state=state)
+            IssueRelation.objects.create(
+                issue=idea, related_issue=builder, relation_type="implemented_by", project=project
+            )
+        else:
+            make_issue(project, "Part", state=state, parent=idea)
+    return f"EP-{idea.sequence_id}/design"
+
+
+def test_a_design_settles_at_once_when_its_builders_are_done(team, world, project):  # noqa: F811
+    for linked in (True, False):
+        design = designed(project, "approved", "completed", "completed", linked=linked)
+        lands(team.agent.propose(design, SETTLE), 0, "note", "settle_done")
+        assert Doc.objects.get(issue__sequence_id=int(design[3:-7])).status == "settled"
+    # cancelled ones don't count, and a drafting design settles too once its build is over
+    lands(team.agent.propose(designed(project, "drafting", "completed", "cancelled"), SETTLE), 0, "note", "settle_done")
+    building = designed(project, "building", "completed", linked=False)
+    lands(team.agent.propose(building, SETTLE), 0, "note", "settle_done")
+
+
+def test_a_design_with_its_build_not_over_does_not_settle_at_once(team, world, project):  # noqa: F811
+    open_one = designed(project, "approved", "completed", "started")
+    lands(team.agent.propose(open_one, SETTLE), 1, "note", "item_change")
+    lands(team.agent.propose(designed(project, "approved", "completed", "unstarted", linked=False), SETTLE),
+          1, "note", "item_change")  # fmt: skip
+    lands(team.agent.propose(designed(project, "approved"), SETTLE), 1, "note", "item_change")
+    lands(team.agent.propose(designed(project, "approved", "cancelled"), SETTLE), 1, "note", "item_change")
+    held(team, team.agent.propose(designed(project, "drafting", "started"), SETTLE), "note", "record")
+    # more than the status, or a status other than settled
+    done = designed(project, "approved", "completed")
+    lands(team.agent.propose(done, {**SETTLE, "summary": "Built."}), 1, "note", "item_change")
+    held(team, team.agent.propose(designed(project, "approved", "completed"), {"op": "doc", "status": "building"}),
+         "note", "record")  # fmt: skip
+    # a spec isn't a design, whatever its item's state
+    held(team, team.agent.propose(f"{world.item}/spec", {"op": "doc", "status": "approved"}), "note", "record")
+
+
+def test_a_features_status_moving_forward_waits_on_its_review(team, world):  # noqa: F811
+    steps, item = "feature:EP/steps", world.item
+    data = lands(team.agent.propose(steps, {"op": "feature", "status": "beta"}, item=item), 1, "feature_forward")
+    team.wingman.accept(data["id"])
+    assert Feature.objects.get(slug="steps").status == "beta"
+    for back in ("alpha", "planned", "deprecated", "removed"):
+        held(team, team.agent.propose(steps, {"op": "feature", "status": back}, item=item), "feature_status")
+    held(team, team.agent.propose(steps, {"op": "feature", "status": "live"}), "feature_status")  # no item
+    Feature.objects.filter(slug="steps").update(status="deprecated")
+    held(team, team.agent.propose(steps, {"op": "feature", "status": "live"}, item=item), "feature_status")
+    lands(team.agent.propose("feature:EP/paths", {"op": "feature", "status": "live", "name": "P"}, item=item),
+          1, "item_change", "feature_forward")  # fmt: skip
+    # a new feature made at a later status moved nothing forward
+    assert not Feature.objects.filter(slug="glance").exists()
+    held(team, team.agent.propose("feature:EP/glance", {"op": "feature", "status": "live", "name": "G"}, item=item),
+         "item_change", "feature_status")  # fmt: skip
+
+
+def test_a_forward_status_is_not_applied_by_the_merge_alone(team, world, path):  # noqa: F811
+    forward = {"op": "feature", "status": "live"}
+    waiting = lands(team.agent.propose("feature:EP/steps", forward, item=world.item), 1, "feature_forward")["id"]
+    fact = ok(team.agent.propose(PROFILE, FACT, item=world.item))["id"]
+    path.step(team.pilot)  # no reviewer on the path
+    merge(world.issue)
+    assert Revision.objects.get(pk=fact).status == "applied"
+    assert Revision.objects.get(pk=waiting).status == "proposed"
+
+
+def before_these_rules(team):  # noqa: F811
+    """The policy as it stood before settle_done and feature_forward: still a policy."""
+    old = levels_policy(team.wingman.user.id)
+    old["knowledge"] = [rule for rule in old["knowledge"] if rule["id"] not in policy.OPTIONAL]
+    set_policy(team.workspace, old)
+    assert levels.load(team.workspace.pk) is not None
+
+
+def test_until_the_policy_names_them_nothing_drops_a_level(team, world, project):  # noqa: F811
+    before_these_rules(team)
+    lands(team.agent.propose(designed(project, "approved", "completed"), SETTLE), 1, "note", "item_change")
+    held(team, team.agent.propose(designed(project, "drafting", "completed"), SETTLE), "note", "record")
+    forward = {"op": "feature", "status": "live"}
+    held(team, team.agent.propose("feature:EP/steps", forward, item=world.item), "feature_status")
+    assert read(team.agent).status_code == 200
+
+
+def test_what_already_waits_keeps_its_level(browse_inbox, team, world, project):  # noqa: F811
+    before_these_rules(team)
+    waiting = held(team, team.agent.propose(designed(project, "drafting", "completed"), SETTLE), "note", "record")
+    set_policy(team.workspace, levels_policy(team.wingman.user.id))  # the owner accepted the new rules
+    refused(team.wingman.decide(waiting["id"]), "only an owner", 403)
+    row = Revision.objects.get(pk=waiting["id"])
+    assert (row.status, row.level, row.rules) == ("proposed", 2, ["note", "record"])
+    assert waiting["id"] in [card["id"] for card in browse_inbox(team.owner.user)["owner"]["results"]]
+    team.owner.accept(waiting["id"])
+
+
+@pytest.fixture
+def browse_inbox(workspace):
+    def read_inbox(user):
+        from rest_framework.test import APIClient
+
+        client = APIClient()
+        client.force_authenticate(user=user)
+        response = client.get(f"/api/workspaces/{workspace.slug}/knowledge/inbox/")
+        assert response.status_code == 200, response.content
+        return response.json()
+
+    return read_inbox

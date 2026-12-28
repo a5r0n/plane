@@ -4,11 +4,13 @@
  * See the LICENSE file for details.
  */
 
+import { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import useSWR from "swr";
 import { inboxPath } from "./addresses";
 import { Entries } from "./entry";
+import { GoThrough, WaitsOnYou } from "./go-through";
 import { AddressLink, LinkedText } from "./linked-text";
 import { Chip, Column, Notice, Section } from "./parts";
 import { knowledge, refusal } from "./service";
@@ -63,6 +65,7 @@ const waitingText = (owner: boolean, waiting: { owner: number; review: number })
 /** A project's knowledge: its product doc and features, then the docs that govern it. */
 export function KnowledgeIndex() {
   const { workspaceSlug = "", projectId = "" } = useParams();
+  const [walking, setWalking] = useState(false);
   const { data, error, mutate } = useSWR(["KNOWLEDGE_INDEX", workspaceSlug, projectId], ([, slug, project]) =>
     knowledge.index(slug, project)
   );
@@ -72,14 +75,22 @@ export function KnowledgeIndex() {
         <Notice>{error ? refusal(error) : "Loading…"}</Notice>
       </Column>
     );
+  const entries = data.product?.entries ?? [];
+  const unconfirmed = entries.filter((entry) => !entry.confirmed).length;
+  const waits = unconfirmed > 0 || data.waiting.owner > 0 || data.waiting.review > 0;
   return (
     <Column>
-      <Link
-        href={inboxPath(workspaceSlug)}
-        className="flex min-h-11 items-center gap-2 rounded-md border border-subtle bg-layer-1 px-3 text-13 text-link-primary"
-      >
-        Inbox: {waitingText(data.owner, data.waiting)}
-      </Link>
+      {data.owner && waits ? (
+        <WaitsOnYou inbox={data.waiting} unconfirmed={unconfirmed} onGoThrough={() => setWalking(true)} />
+      ) : (
+        <Link
+          href={inboxPath(workspaceSlug)}
+          className="flex min-h-11 items-center gap-2 rounded-md border border-subtle bg-layer-1 px-3 text-13 text-link-primary"
+        >
+          Inbox: {waitingText(data.owner, data.waiting)}
+        </Link>
+      )}
+      {walking && <GoThrough entries={entries} onChanged={() => mutate()} onClose={() => setWalking(false)} />}
       <Section title="Product">
         {data.product ? (
           <>

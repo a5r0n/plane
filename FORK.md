@@ -952,7 +952,10 @@ operation keeps `before`, what it changes as it stood. The answer's `status` is 
 `proposed` with `waits_on`: `"review"` at level 1, else `"owner"`, who gets a push (see Web Push). `POST <id>/decide/` takes
 `{"decision": "accept"}` or `{"decision": "reject", "note": ...}`, from an owner account, or at level 1
 a reviewer account (below). When what a revision changes has changed since, accepting answers 409 and
-it stays proposed.
+it stays proposed. An accept may add `"leave_out"`, the indexes of operations to leave out, and a
+`"note"`, which it then needs. The rest apply as the revision, and those left out are saved as a new rejected
+revision with the same proposer, reason, cause and item, and the note. It can't leave out every operation. When
+the rest can't apply on their own, it answers 409 and the revision stays proposed, whole.
 
 Two more fields place a revision, both optional. `item` (`"KEY-12"`) is the open work item whose code
 causes the change and whose review decides it. For a spec or design it is the doc's own item (the
@@ -971,23 +974,31 @@ history), `item`, `since` and `until` (proposed or decided in that window), `sta
 revision names the rules it falls under, and the highest level of them holds. Code says which rules
 apply; the policy says their levels. Those below are the ones while there is no policy:
 
-| Rule             | Level | What it covers                                                                                                                       |
-| ---------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `free`           | 0     | entries and `changes` of a draft spec with no baseline whose item never started, and of a drafting design                            |
-| `note`           | 0     | adding an entry that binds nobody, or replacing an unconfirmed one; a doc's summary                                                  |
-| `tighten`        | 0     | a new must hold, done or out of scope entry in a spec                                                                                |
-| `item_change`    | 1     | with an `item`: a `note` change in a feature, product or profile doc, a feature's name, parent or repos, settling an approved design |
-| `planned`        | 1     | a binding change whose `plan` an owner approved                                                                                      |
-| `challenge`      | 1     | with an `item`: replacing the confirmed profile rule the revision challenges                                                         |
-| `charter`        | 2     | the charter's rules                                                                                                                  |
-| `override`       | 2     | an entry with `overrides`, in any doc                                                                                                |
-| `rule`           | 2     | any other binding change                                                                                                             |
-| `unconfirmed`    | 2     | changing an unconfirmed binding entry                                                                                                |
-| `confirmed`      | 2     | with no `item`: changing another entry an owner confirmed; with one too, or in a draft: editing what it says                         |
-| `feature_status` | 2     | a feature's status                                                                                                                   |
-| `retire`         | 2     | retiring or merging entries, retiring a doc, replacing a binding entry with one that isn't                                           |
-| `record`         | 2     | a Repo record, a doc's status or budget, a feature with no `item`, removing from `changes`, and whatever no other rule names         |
-| `policy`         | 2     | the policy                                                                                                                           |
+| Rule              | Level | What it covers                                                                                                                       |
+| ----------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `free`            | 0     | entries and `changes` of a draft spec with no baseline whose item never started, and of a drafting design                            |
+| `note`            | 0     | adding an entry that binds nobody, or replacing an unconfirmed one; a doc's summary                                                  |
+| `tighten`         | 0     | a new must hold, done or out of scope entry in a spec                                                                                |
+| `settle_done`     | 0     | a design's status set to settled and nothing else, while every item that builds it is Done                                           |
+| `item_change`     | 1     | with an `item`: a `note` change in a feature, product or profile doc, a feature's name, parent or repos, settling an approved design |
+| `planned`         | 1     | a binding change whose `plan` an owner approved                                                                                      |
+| `feature_forward` | 1     | with an `item`: a feature's status moving forward, through planned, alpha, beta and live                                             |
+| `challenge`       | 1     | with an `item`: replacing the confirmed profile rule the revision challenges                                                         |
+| `charter`         | 2     | the charter's rules                                                                                                                  |
+| `override`        | 2     | an entry with `overrides`, in any doc                                                                                                |
+| `rule`            | 2     | any other binding change                                                                                                             |
+| `unconfirmed`     | 2     | changing an unconfirmed binding entry                                                                                                |
+| `confirmed`       | 2     | with no `item`: changing another entry an owner confirmed; with one too, or in a draft: editing what it says                         |
+| `feature_status`  | 2     | a feature's status                                                                                                                   |
+| `retire`          | 2     | retiring or merging entries, retiring a doc, replacing a binding entry with one that isn't                                           |
+| `record`          | 2     | a Repo record, a doc's status or budget, a feature with no `item`, removing from `changes`, and whatever no other rule names         |
+| `policy`          | 2     | the policy                                                                                                                           |
+
+A design's builders are the items its item is implemented by and its item's sub-items. `settle_done` needs at
+least one Done and every other closed, cancelled ones aside. A feature moving back, or to deprecated or removed,
+stays `feature_status`, as does a feature made at a later status in the same revision. A policy may leave out `settle_done` and `feature_forward` (`OPTIONAL`): until it names
+one, a change falls under the rule it fell under before, so adding a rule to the code lowers nothing until an
+owner accepts it. Both are judged when the change is proposed, so a proposal keeps the level it was given.
 
 An entry binds unless its kind is behaviour, fact, question, incident, text or source, and any entry
 binds in a section of rules (`BINDING_SECTIONS`). An agent that replaces a fact says where the new one
@@ -998,8 +1009,8 @@ is from, in `from_source` or a `cause`.
   is worked out again at accept: when it rose, the reviewer gets 403 and the revision waits on the
   owner. When GitHub reports a linked PR of its `item` merged into the repo's default branch, it
   applies by itself if the item has steps and none of them, skipped ones aside, is a reviewer's. Not
-  under `planned` or `challenge`: those rest on what the proposer claims, so they stay for a reviewer
-  or an owner, as does one that can't apply.
+  under `planned`, `challenge` or `feature_forward`: the first two rest on what the proposer claims, and a
+  feature's status is a reviewer's call, so they stay for a reviewer or an owner, as does one that can't apply.
 - **Level 2** waits for the owner.
 
 **An approved plan** (`approvals.py`) is the item's newest comment starting `plan —`, with an owner
@@ -1085,18 +1096,26 @@ the revision's id and the addresses it touched, never the text. The item's activ
 **In the web app** (`components/squadron/knowledge/`). Three pages, read from session-only routes in
 `browse.py`, which follow the same access rules:
 
-- `/<slug>/projects/<id>/knowledge/`, the Knowledge entry in the project sidebar: the product doc, the feature
+- `/<slug>/projects/<id>/knowledge/`, the Knowledge entry in the project sidebar: the owner's Waits on you box
+  (the inbox counted by group, and the product doc's unconfirmed entries with Go through them, which walks them
+  one at a time), the product doc, the feature
   tree, then the charter, profiles, active designs and references. Specs, and docs that are settled or retired,
   aren't listed. A guest who can't read the project's docs doesn't get the entry. Read from
   `knowledge/index/?project=<id>`.
-- `/<slug>/knowledge/?address=<any address>` opens every form. It marks the entry named and scrolls to it, also
-  one that was replaced (with a link to its successor) or retired. An owner account sees Confirm on each
-  unconfirmed entry. Below are the doc's revisions, and on a feature the open items changing it. `levels` shows
+- `/<slug>/knowledge/?address=<any address>` opens every form. It marks the entry named, opens it and scrolls to
+  it, also one that was replaced (with a link to its successor) or retired. An entry shows as its sentence, with an
+  open dot when it isn't confirmed and its key at the side; a tap opens its address, kind, reason and source, and
+  Confirm (an owner account), Suggest a fix (sent as a `supersede`), Copy address and History. An owner also gets
+  Go through them for the doc's unconfirmed entries; nothing confirms more than one at a time. Below are the doc's revisions, and on a feature the open items changing it. `levels` shows
   the policy, and a file links to GitHub. A feature with no doc yet has a page too. Read from
   `knowledge/page/?address=`.
 - `/<slug>/knowledge/inbox/`: what waits on the owner, then what waits on a review, newest first and at most 100
-  of each. Accept and Reject show only to an account that may decide that one; the decide route still checks.
-  Read from `knowledge/inbox/`. The push opens this path, so `INBOX` in `notify.py` and the web route change together.
+  of each. What waits on the owner is grouped by each card's `group` (`browse.group_of`): `status` (it only moves
+  doc or feature statuses), then `retire` (it only retires entries), each with one Accept and Reject for the ticked
+  cards, then `read`, where each operation is a ticked line and Accept leaves out the unticked ones with a note.
+  A retirement shows struck through and a status change as one line, old → new. Each list's `groups` counts every
+  waiting row, not only those shown, as the index's `waiting.groups` does. Accept and Reject show only to an
+  account that may decide that one; the decide route still checks. Read from `knowledge/inbox/`. The push opens this path, so `INBOX` in `notify.py` and the web route change together.
 
 **The Spec panel** (`components/squadron/spec/`), above the steps on the item page and in peek, read from the
 session-only `projects/<id>/issues/<id>/spec-panel/` (`panel.py`). That read never creates a spec, and an item

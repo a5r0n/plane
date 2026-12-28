@@ -267,7 +267,8 @@ class RevisionDetailEndpoint(RevisionBase):
 
 
 class DecideEndpoint(RevisionBase):
-    """POST {"decision": "accept"} or {"decision": "reject", "note": ...}: an owner, or at L1 a reviewer."""
+    """POST {"decision": "accept"} or {"decision": "reject", "note": ...}: an owner, or at L1 a reviewer. An accept may
+    add "leave_out": [operation indexes] and a "note": those go back to the proposer, rejected; the rest apply."""
 
     http_method_names = ["post"]
 
@@ -288,7 +289,8 @@ class DecideEndpoint(RevisionBase):
         if decision == "reject":
             return self.answer(request, slug, lambda: revisions.reject(request, pk, body.get("note"), owner))
         writer = Reader(request.user, slug, writing=True)
-        return self.answer(request, slug, lambda: revisions.accept(request, writer, pk, owner))
+        leave_out, note = body.get("leave_out"), body.get("note")
+        return self.answer(request, slug, lambda: revisions.accept(request, writer, pk, owner, leave_out, note))
 
 
 # the web app's session twins

@@ -10,7 +10,7 @@ import logging
 
 from django.db.models import Q
 
-from plane.db.models import IssueActivity, State
+from plane.db.models import Issue, IssueActivity, IssueRelation, State
 from plane.ext.knowledge.models import Doc, Entry, LevelsPolicy
 from plane.ext.knowledge.operations import ENTRY_COLUMNS
 from plane.ext.knowledge.policy import RULES, PolicyError, check
@@ -26,6 +26,7 @@ BINDING_SECTIONS = {"Rules", "Board rules", "Rules and decisions", "Goal", "Must
 PROFILES = {DOC.PROJECT_PROFILE, DOC.REPO_PROFILE}
 ITEM_DOCS = {DOC.FEATURE, DOC.PRODUCT, *PROFILES}  # the docs an item's own code may make false
 SHAPING = ("backlog", "unstarted", "triage")
+FORWARD = ("planned", "alpha", "beta", "live")  # a feature's statuses in the order it moves forward
 
 
 def load(workspace_id):
@@ -73,6 +74,21 @@ def _ever_started(issue):
     return rows.filter(~Q(old_identifier__in=shaping) | ~Q(new_identifier__in=shaping)).exists()
 
 
+def builders(issue):
+    """The items that build the design on `issue`: those it's implemented by, and its sub-items."""
+    linked = IssueRelation.objects.filter(
+        issue=issue, relation_type="implemented_by", related_issue__deleted_at__isnull=True
+    ).values("related_issue")
+    found = Issue.objects.filter(Q(pk__in=linked) | Q(parent=issue)).exclude(is_draft=True)
+    return found.exclude(state__group="triage")
+
+
+def all_built(issue):
+    """Whether every item that builds its design is Done: cancelled ones aside, and at least one Done."""
+    groups = set(builders(issue).values_list("state__group", flat=True)) - {"cancelled"}
+    return groups == {"completed"}
+
+
 def binds(entry):
     return entry.kind not in LOOSE or entry.section in BINDING_SECTIONS
 
@@ -80,8 +96,10 @@ def binds(entry):
 class Judge:
     """The rules one run of an edit falls under. `planned` is whether the owner approved it as part of a plan."""
 
-    def __init__(self, edit, free, item=None, planned=False, challenged=None):
+    def __init__(self, edit, free, item=None, planned=False, challenged=None, policy=None):
         self.edit, self.free, self.item = edit, free, item
+        # a rule the policy doesn't name yet isn't in force: the change falls under the one before it
+        self.named = {rule["id"] for rule in policy["knowledge"]} if policy else set()
         self.planned, self.challenged = planned and item is not None, challenged
         self.reworded = False  # whether it edits what a confirmed entry says, which only an owner's own act may
         self.unproven = False  # whether it replaces a fact without saying where the new one is from
@@ -108,18 +126,31 @@ class Judge:
         found, before = {"note"}, op["result"]["before"] or {}
         was = before.get("status", Doc.STATUSES[self.kind][0])
         if op.get("status", was) != was:
-            # from drafting, settling would skip the owner's approval
-            settles = self.kind == DOC.DESIGN and op["status"] == "settled" and was != "drafting" and self.item
-            found.add("item_change" if settles else "retire" if op["status"] == "retired" else "record")
+            if self._settles_built(op):
+                found.add("settle_done")
+            else:
+                # from drafting, settling would skip the owner's approval
+                settles = self.kind == DOC.DESIGN and op["status"] == "settled" and was != "drafting" and self.item
+                found.add("item_change" if settles else "retire" if op["status"] == "retired" else "record")
         if op.get("budget", before.get("budget")) != before.get("budget"):
             found.add("record")
         return found
+
+    def _settles_built(self, op):
+        """Only the status, to settled, of a design whose builders are all Done."""
+        only = set(op) - {"op", "result"} == {"status"}
+        design = self.kind == DOC.DESIGN and op["status"] == "settled" and self.edit.issue is not None
+        return "settle_done" in self.named and only and design and all_built(self.edit.issue)
 
     def _feature(self, op, changed):
         found, before = set(), op["result"]["before"] or {}
         was = before.get("status", "planned")
         if op.get("status", was) != was:
-            found.add("feature_status")
+            now = op["status"]
+            # a feature made in this revision had no status to move forward from
+            forward = bool(before) and was in FORWARD and now in FORWARD and FORWARD.index(now) > FORWARD.index(was)
+            forward = forward and self.item is not None and "feature_forward" in self.named
+            found.add("feature_forward" if forward else "feature_status")
         if set(op) - {"op", "result", "status"} or not found:
             found.add("item_change" if self.item else "record")
         return found

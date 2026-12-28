@@ -7,7 +7,7 @@
 import pytest
 from rest_framework.test import APIClient
 
-from plane.ext.knowledge.models import Doc, Feature, FeatureChange, LevelsPolicy
+from plane.ext.knowledge.models import Doc, Feature, FeatureChange, LevelsPolicy, Revision
 from plane.ext.tests.conftest import make_issue
 from plane.ext.tests.helpers import levels_policy
 from plane.ext.tests.test_knowledge_levels import FACT, world  # noqa: F401
@@ -231,7 +231,8 @@ def test_only_the_owner_may_confirm_and_sees_the_count(browse, team, project):  
     ok(team.agent.propose("charter", ADD))
     for name, owner in (("owner", True), ("agent", False)):
         index = browse(getattr(team, name).user).read("index", project=str(project.id))
-        assert (index["owner"], index["waiting"]) == (owner, {"owner": 1, "review": 0})
+        groups = {"status": 0, "retire": 0, "read": 1}
+        assert (index["owner"], index["waiting"]) == (owner, {"owner": 1, "review": 0, "groups": groups})
 
 
 def test_the_pushs_address_is_the_web_apps_inbox():
@@ -239,3 +240,33 @@ def test_the_pushs_address_is_the_web_apps_inbox():
     from plane.ext.knowledge.notify import INBOX
 
     assert INBOX == "/{slug}/knowledge/inbox/"
+
+
+def test_the_inbox_groups_proposals_by_how_much_reading_they_take(browse, team, world, project):  # noqa: F811
+    old = world.entry("project_profile", "fact", confirmed=True)
+    status = ok(team.agent.propose("feature:EP/steps", {"op": "feature", "status": "live"}))["id"]
+    retire = ok(team.agent.propose("project:EP/profile", {"op": "retire", "key": old.key}))["id"]
+    read = ok(team.agent.propose("charter", ADD))["id"]
+    rule = {**ADD, "section": "Board rules"}
+    both = ok(team.agent.propose("project:EP/profile", {"op": "retire", "key": old.key}, rule))
+    page = browse(team.owner.user).read("inbox")
+    groups = {card["id"]: card["group"] for card in page["owner"]["results"]}
+    assert groups == {status: "status", retire: "retire", read: "read", both["id"]: "read"}
+    expected = {"status": 1, "retire": 1, "read": 2}
+    assert page["owner"]["groups"] == expected
+    assert browse(team.owner.user).read("index", project=str(project.id))["waiting"]["groups"] == expected
+
+
+def test_the_counts_cover_more_than_the_inbox_shows(browse, team, world, project, workspace):  # noqa: F811
+    entry = world.entry("charter", "rule", section="Rules")
+    retire = {"op": "retire", "key": entry.key, "result": {"before": {entry.key: {"body": "One."}}, "touches": []}}
+    Revision.objects.bulk_create(
+        Revision(workspace=workspace, address="charter", reason="Old.", operations=[retire], level=2,
+                 workspace_wide=True)
+        for _ in range(105)
+    )  # fmt: skip
+    page = browse(team.owner.user).read("inbox")
+    assert (page["owner"]["total"], len(page["owner"]["results"])) == (105, 100)
+    assert page["owner"]["groups"] == {"status": 0, "retire": 105, "read": 0}
+    index = browse(team.owner.user).read("index", project=str(project.id))
+    assert index["waiting"]["groups"] == page["owner"]["groups"] and index["waiting"]["owner"] == 105

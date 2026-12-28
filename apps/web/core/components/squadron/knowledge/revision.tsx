@@ -11,6 +11,7 @@ import { cn } from "@plane/utils";
 import { useMember } from "@/hooks/store/use-member";
 import { itemPath } from "./addresses";
 import { changesOf } from "./changes";
+import type { TChange } from "./changes";
 import { AddressLink, LinkedText, useTap } from "./linked-text";
 import type { TRevision } from "./types";
 
@@ -25,8 +26,41 @@ function Side({ label, text }: { label: string; text: string | null }) {
   );
 }
 
+/** One change: a retirement struck through, a status as one line, anything else as Before and After. */
+export function ChangeView({ change }: { change: TChange }) {
+  const where = change.address && <AddressLink address={change.address} />;
+  if (change.shape === "retire")
+    return (
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="text-12 text-secondary">
+          {change.label} {where}
+        </div>
+        <s className="break-words text-secondary">{change.before}</s>
+      </div>
+    );
+  if (change.shape === "status")
+    return (
+      <div className="min-w-0 break-words">
+        <span className="text-secondary">{change.label}:</span> {change.before ?? "none"} → {change.after ?? "none"}
+      </div>
+    );
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="text-12 text-secondary">
+        {change.label} {where}
+      </div>
+      <div className="flex min-w-0 flex-col gap-2 md:flex-row">
+        <Side label="Before" text={change.before} />
+        <Side label="After" text={change.after} />
+      </div>
+    </div>
+  );
+}
+
 /** What a revision changes, why, and what caused it. */
-export const RevisionBody = observer(function RevisionBody({ revision }: { revision: TRevision }) {
+type BodyProps = { revision: TRevision; /** Leave out the changes, shown elsewhere. */ bare?: boolean };
+
+export const RevisionBody = observer(function RevisionBody({ revision, bare = false }: BodyProps) {
   const { workspaceSlug = "" } = useParams();
   const { getUserDetails } = useMember();
   const tap = useTap();
@@ -35,19 +69,12 @@ export const RevisionBody = observer(function RevisionBody({ revision }: { revis
   const from = cause?.item ?? item;
   return (
     <div className="flex min-w-0 flex-col gap-3 text-13 text-primary">
-      {revision.operations.flatMap((operation, at) =>
-        changesOf(operation, revision.address).map((change) => (
-          <div key={`${at} ${change.label} ${change.address ?? ""}`} className="flex min-w-0 flex-col gap-1">
-            <div className="text-12 text-secondary">
-              {change.label} {change.address && <AddressLink address={change.address} />}
-            </div>
-            <div className="flex min-w-0 flex-col gap-2 md:flex-row">
-              <Side label="Before" text={change.before} />
-              <Side label="After" text={change.after} />
-            </div>
-          </div>
-        ))
-      )}
+      {!bare &&
+        revision.operations.flatMap((operation, at) =>
+          changesOf(operation, revision.address).map((change) => (
+            <ChangeView key={`${at} ${change.label} ${change.address ?? ""}`} change={change} />
+          ))
+        )}
       <div>
         <span className="text-tertiary">Reason:</span> <LinkedText text={revision.reason} />
       </div>
