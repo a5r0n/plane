@@ -244,6 +244,50 @@ def test_a_revision_creates_a_repo_with_its_first_entry(team, project, other_pro
     assert Entry.objects.get().address == "repo:api/profile#F1"
 
 
+def profile(caller):
+    url = f"{caller.root}workspaces/{caller.slug}/knowledge/docs/"
+    return caller.client.get(url, {"address": "repo:api/profile"})
+
+
+NEW_REPO = {"op": "repo", "kind": "code", "github": "acme/api", "default_branch": "main", "add_projects": ["EP"]}
+
+
+def test_a_repo_with_no_entries_still_has_its_profile(team):
+    op = {**NEW_REPO, "owner_merges": True}
+    dropped, kept = (ok(team.agent.propose("repo:api/profile", op))["id"] for _ in range(2))
+    assert not Repo.objects.exists() and not Doc.objects.exists()
+    assert team.owner.decide(dropped, "reject", note="Not yet.").status_code == 200
+    assert not Repo.objects.exists() and not Doc.objects.exists()
+    team.owner.accept(kept)
+    response = profile(team.agent)
+    assert response.status_code == 200, response.content
+    data = response.json()
+    assert (data["anchor"]["name"], data["anchor"]["owner_merges"], data["entries"]) == ("api", True, [])
+
+
+def test_a_repo_edit_creates_the_profile_it_lacks(team, workspace, project):
+    Repo.objects.create(workspace=workspace, name="api", kind="system").projects.add(project)
+    assert profile(team.agent).status_code == 404
+    team.owner.accept(ok(team.agent.propose("repo:api/profile", {"op": "repo", "owner_merges": True}))["id"])
+    assert profile(team.agent).json()["anchor"]["owner_merges"] is True
+
+
+@pytest.mark.parametrize(
+    "more, summary, keys",
+    [
+        ({"op": "doc", "summary": "Read first."}, "Read first.", []),
+        ({"op": "add", "kind": "fact", "section": "Deploy", "body": "Ships by tag."}, "", ["F1"]),
+    ],
+)
+def test_a_repo_with_more_in_its_revision_gets_one_profile(team, more, summary, keys):
+    data = team.owner.accept(ok(team.agent.propose("repo:api/profile", NEW_REPO, more))["id"])
+    # the profile isn't there before the operation that makes it, so there is nothing it changed
+    assert [op["before"] for op in data["operations"]] == [None, None]
+    assert Doc.objects.count() == 1
+    data = profile(team.agent).json()
+    assert (data["summary"], [entry["key"] for entry in data["entries"]]) == (summary, keys)
+
+
 def test_a_repo_serves_a_project(team):
     refused(team.agent.propose("repo:api/profile", {"op": "repo", "kind": "system"}), "at least one project")
     refused(team.agent.propose("repo:api/profile", {**ADD, "section": "Deploy"}), "create it first")

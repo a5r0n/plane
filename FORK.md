@@ -944,7 +944,8 @@ writes no activity rows, so nobody is notified.
 
 The entry fields are `section`, `reason`, `floor`, `overrides` (an address), `watches` (replaces them),
 `from_source`, and a source's `target`, `readable`, `required` and `public_docs`. The doc, Repo record
-or feature at the address is created when it isn't there. Proposing takes a member or admin of a
+or feature at the address is created when it isn't there. A `repo` operation leaves the repo with its profile
+doc, empty when nothing else fills it. Proposing takes a member or admin of a
 project, guests aside, and only what the caller can read can be named.
 
 A proposal is applied and rolled back, so one that can't apply answers 400 with the reason. Each

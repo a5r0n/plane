@@ -267,6 +267,8 @@ class Edit:
             except AddressError as exc:
                 raise RevisionError(f"{name}: {exc}") from None
             done.append({**op, "result": result})
+        if any(op["op"] == "repo" for op in done):
+            self._need_doc()  # last, so a `doc` operation still finds none before it
         return done
 
     # records

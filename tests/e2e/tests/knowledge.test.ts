@@ -299,6 +299,7 @@ describe("context and readiness", () => {
       [`${item.key}/spec`]: `the spec of ${item.key}`,
       [`${idea.key}/design`]: `design on ${idea.key}, which ${item.key} implements`,
       "feature:E2E/reports": `changed by ${item.key}`,
+      "repo:reports/profile": `the repo of ${item.key}`, // made with no entries
     });
     expect(found.binding.map((entry) => entry.body)).toEqual(
       expect.arrayContaining(["It opens.", "Cache it.", "Never block the page."])
