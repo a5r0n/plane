@@ -236,7 +236,7 @@ const add = (kind: string, section: string, body: string, more = {}) => ({ op: "
 describe("context and readiness", () => {
   const agent = new ApiClient(stack.agentKey, stack.workspaceSlug);
   const project = `projects/${stack.projectId}/`;
-  type Row = { address: string | null; why: string; body: string; target: string; readable: boolean };
+  type Row = { address: string | null; why: string; body: string; cut?: boolean; target: string; readable: boolean };
   type Context = {
     version: string;
     binding: Row[];
@@ -315,6 +315,16 @@ describe("context and readiness", () => {
     const found = await context({ address: "feature:E2E/reports" });
     expect(found.binding[0]).toMatchObject({ address: "feature:E2E/reports#R1", body: "Never block the page." });
     expect(found.available.incidents).toMatchObject([{ body: "A report hung for an hour." }]);
+  });
+
+  it("cuts a long text to its first line, and its address opens the rest", async () => {
+    const body = `**The contract**\n\n${"Every word of it. ".repeat(100)}The end.`;
+    await change("feature:E2E/reports", add("text", "Rules and decisions", body));
+    const found = await context({ address: "feature:E2E/reports" });
+    const row = found.binding.find((entry) => entry.body.startsWith("**The contract**"));
+    expect(row).toMatchObject({ body: "**The contract**", cut: true });
+    const query = new URLSearchParams({ address: row!.address! });
+    expect(await agent.call("GET", `knowledge/entries/?${query}`)).toMatchObject({ body });
   });
 
   it("finds an ops item on a system repo ready, its agents' session link aside", async () => {
