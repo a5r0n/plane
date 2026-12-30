@@ -473,4 +473,26 @@ describe("two status changes that skip the owner, and a partial accept", () => {
       operations: [{ body: "Name the owner twice." }],
     });
   });
+
+  it("is withdrawn only by its proposer, and one that is replaced waits again when the new one is", async () => {
+    const line = [{ op: "add", kind: "rule", section: "Rules", body: "Say who asked.", reason: "To ask back." }];
+    const first = await propose(agent, "charter", line);
+    const second = await propose(agent, "charter", line, { replaces: first.id });
+    const waits = async () => {
+      const { results } = await api.call<{ results: Judged[] }>("GET", `${revisions}?status=proposed&address=charter`);
+      return results.map((row) => row.id).filter((id) => id === first.id || id === second.id);
+    };
+    expect(await waits()).toEqual([second.id]);
+    const decide = (id: string) => `${revisions}${id}/decide/`;
+    await expect(api.call("POST", decide(first.id), { decision: "accept" })).rejects.toThrow(/409 .*replaced/);
+    await expect(api.call("POST", decide(second.id), { decision: "withdraw" })).rejects.toThrow(/403 .*proposed/);
+
+    const withdraw = { decision: "withdraw", note: "By mistake." };
+    expect(await agent.call("POST", decide(second.id), withdraw)).toMatchObject({ status: "withdrawn" });
+    expect(await waits()).toEqual([first.id]);
+    await agent.call("POST", decide(first.id), withdraw);
+    expect(await waits()).toEqual([]);
+    const { results } = await api.call<{ results: Judged[] }>("GET", `${revisions}?status=withdrawn`);
+    expect(results.map((row) => row.id)).toEqual([second.id, first.id]);
+  });
 });

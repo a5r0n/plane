@@ -7,7 +7,7 @@
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TInbox, TPage } from "../types";
+import type { TInbox, TPage, TProposal } from "../types";
 import { add, doc, entry, FORMS, openedBy, proposal, renderAt } from "./fixtures";
 
 const api = vi.hoisted(() => ({
@@ -24,6 +24,7 @@ vi.mock("@/hooks/store/use-member", () => ({
 }));
 
 const { AddressPage } = await import("../address-page");
+const { History } = await import("../history");
 const { KnowledgeInbox } = await import("../inbox");
 const { KnowledgeIndex } = await import("../index-page");
 
@@ -421,6 +422,98 @@ describe("going through the unconfirmed entries", () => {
     await userEvent.click(within(walk).getByRole("button", { name: "Confirm" }));
     expect(api.confirm.mock.calls).toEqual([["acme", "project:EP/product#F3"]]);
     expect(within(walk).getByRole("button", { name: "Suggest a fix" })).toBeTruthy();
+  });
+});
+
+const other = (id: string, newer: boolean) => ({ id, newer, on: ["charter#R1"], reason: `Reason of ${id}.` });
+
+describe("a proposal that can't be accepted as it stands", () => {
+  const show = (inbox: { owner?: TProposal[]; review?: TProposal[] }) => {
+    api.inbox.mockResolvedValue({ owner: waiting(inbox.owner), review: waiting(inbox.review) });
+    renderAt("/acme/knowledge/inbox/", <KnowledgeInbox />);
+  };
+  const older = { id: "old", overlaps: [other("new", true)] };
+  const newer = { id: "new", overlaps: [other("old", false)] };
+  const button = (card: HTMLElement, name: string | RegExp) => within(card).queryByRole("button", { name });
+
+  it.each([
+    ["to read", "owner"],
+    ["waiting on a review", "review"],
+  ] as const)("says it is out of date, with Reject and no Accept, on a card %s", async (_name, list) => {
+    show({ [list]: [proposal({ out_of_date: true })] });
+    const card = await screen.findByRole("article");
+    expect(within(card).getByText("Out of date")).toBeTruthy();
+    expect(button(card, /Accept/)).toBeNull();
+    expect(within(card).queryByRole("checkbox")).toBeNull();
+    expect(button(card, "Reject")).toBeTruthy();
+  });
+
+  it.each([
+    ["to read", "owner"],
+    ["waiting on a review", "review"],
+  ] as const)("says on both of two on one entry which to decide first, on cards %s", async (_name, list) => {
+    show({ [list]: [proposal(newer), proposal(older)] });
+    const [first, second] = await screen.findAllByRole("article");
+    expect(within(first).getByText("An older proposal changes this too")).toBeTruthy();
+    expect(first.textContent).toContain("charter#R1: “Reason of old.” Decide this one first.");
+    expect(button(first, "Accept")).toBeTruthy();
+    expect(within(second).getByText("A newer proposal changes this too")).toBeTruthy();
+    expect(second.textContent).toContain("charter#R1: “Reason of new.” Decide that one first.");
+    expect(button(second, /Accept/)).toBeNull();
+    expect(button(second, "Reject")).toBeTruthy();
+  });
+
+  it("is skipped by a group's Accept, and not by its Reject", async () => {
+    const retire = (id: string, fields: Partial<TProposal> = {}) =>
+      proposal({
+        address: "charter",
+        group: "retire",
+        operations: [{ op: "retire", key: "R1", before: { R1: { body: "One." } }, touches: ["R1"] }],
+        ...fields,
+        id,
+      });
+    show({ owner: [retire("new", newer), retire("old", older), retire("gone", { out_of_date: true })] });
+    api.decide.mockResolvedValue({});
+    const group = await screen.findByRole("region", { name: "Retirements" });
+    expect(within(group).getByText("Out of date")).toBeTruthy();
+    expect(within(group).getByText("A newer proposal changes this too")).toBeTruthy();
+    expect(button(group, "Reject 3")).toBeTruthy();
+    await userEvent.click(within(group).getByRole("button", { name: "Accept 1" }));
+    expect(api.decide.mock.calls).toEqual([["acme", "new", { decision: "accept" }]]);
+  });
+
+  it("leaves a group with nothing to accept only its Reject", async () => {
+    show({ owner: [proposal({ group: "retire", out_of_date: true })] });
+    const group = await screen.findByRole("region", { name: "Retirements" });
+    expect(button(group, /Accept/)).toBeNull();
+    expect(button(group, "Reject 1")).toBeTruthy();
+  });
+
+  it("says that a later version stands for an earlier one", async () => {
+    show({ owner: [proposal({ replaces: "r0" })] });
+    expect(await screen.findByText(/Replaces an earlier proposal, which waits again/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Accept" })).toBeTruthy();
+  });
+
+  it.each([
+    ["withdrawn", "Withdrawn"],
+    ["replaced", "Replaced"],
+  ] as const)("shows in the history as %s once it is", async (status, label) => {
+    const row = proposal({ status, waits_on: null, decided_by: "u1", decided_at: "2026-01-03T10:00:00Z" });
+    api.revisions.mockResolvedValue({ results: [row], next_page_results: false, next_cursor: "" });
+    renderAt("/acme/knowledge/?address=charter", <History address="charter" />);
+    expect(await screen.findByText(label)).toBeTruthy();
+    expect(screen.getByText(new RegExp(`^${label} by`))).toBeTruthy();
+  });
+
+  it("links to the one that replaced it, in the same history", async () => {
+    const old = proposal({ id: "old", status: "replaced", waits_on: null, replaced_by: "new" });
+    const results = [proposal({ id: "new", replaces: "old", reason: "Better." }), old];
+    api.revisions.mockResolvedValue({ results, next_page_results: false, next_cursor: "" });
+    renderAt("/acme/knowledge/?address=charter", <History address="charter" />);
+    const link = await screen.findByText("a later proposal");
+    const target = document.querySelector(link.getAttribute("href") ?? "");
+    expect(target?.textContent).toContain("Better.");
   });
 });
 

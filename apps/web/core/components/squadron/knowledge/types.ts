@@ -40,12 +40,16 @@ export type TOperation = {
 export type TRevision = {
   id: string;
   address: string;
-  status: "proposed" | "applied" | "rejected";
+  status: "proposed" | "applied" | "rejected" | "withdrawn" | "replaced";
   level: number | null;
   waits_on: "owner" | "review" | null;
   item: string | null;
   reason: string;
   operations: TOperation[];
+  /** The proposal this one is a later version of. */
+  replaces?: string | null;
+  /** The later version that stands for this one now. */
+  replaced_by?: string | null;
   challenge: { rule: string | null; why?: string; alternative?: string; improves?: string } | null;
   cause: { item: string; comment: string | null; step: string | null; quote: string } | null;
   proposed_by: string | null;
@@ -59,7 +63,16 @@ export type TRevision = {
 export type TGroup = "status" | "retire" | "read";
 export type TGroupCounts = Record<TGroup, number>;
 
-export type TProposal = TRevision & { can_decide: boolean; group?: TGroup };
+/** Another waiting proposal that changes the same thing. */
+export type TOverlap = { id: string; newer: boolean; on: string[]; reason: string };
+
+export type TProposal = TRevision & {
+  can_decide: boolean;
+  group?: TGroup;
+  /** What it changes has changed since it was made. */
+  out_of_date?: boolean;
+  overlaps?: TOverlap[];
+};
 export type TWaiting = { total: number; results: TProposal[]; groups?: TGroupCounts };
 export type TInbox = { owner: TWaiting; review: TWaiting };
 

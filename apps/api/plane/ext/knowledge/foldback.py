@@ -219,7 +219,7 @@ def _answers(found):
 
 
 def _standing():
-    return Revision.objects.exclude(status=Revision.Status.REJECTED)
+    return Revision.objects.filter(status__in=(Revision.Status.PROPOSED, Revision.Status.APPLIED))
 
 
 def _comments(found, owners):

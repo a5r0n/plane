@@ -8,11 +8,9 @@ import { useParams } from "next/navigation";
 import useSWRInfinite from "swr/infinite";
 import { Button } from "@plane/propel/button";
 import { Chip, Notice, Section } from "./parts";
-import { RevisionBody } from "./revision";
+import { LABELS, RevisionBody } from "./revision";
 import { knowledge } from "./service";
 import type { TRevisionPage } from "./types";
-
-const LABELS = { proposed: "Proposed", applied: "Applied", rejected: "Rejected" };
 
 /** A doc's revisions, newest first; nothing at all when it has none. */
 export function History({ address }: { address: string }) {
@@ -35,7 +33,11 @@ export function History({ address }: { address: string }) {
   return (
     <Section title="Revisions">
       {rows.map((row) => (
-        <details key={row.id} className="min-w-0 rounded-md border border-subtle bg-layer-1">
+        <details
+          key={row.id}
+          id={`revision-${row.id}`}
+          className="min-w-0 scroll-mt-4 rounded-md border border-subtle bg-layer-1"
+        >
           <summary className="flex min-h-11 cursor-pointer items-center gap-2 p-2 text-13 text-primary">
             <Chip tone={row.status === "proposed" ? "warning" : undefined}>{LABELS[row.status]}</Chip>
             <span className="min-w-0 flex-1 truncate">{row.reason}</span>

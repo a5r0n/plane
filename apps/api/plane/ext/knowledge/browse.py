@@ -20,6 +20,7 @@ from plane.ext.knowledge.addresses import AddressError, parse
 from plane.ext.knowledge.models import Doc, FeatureChange, LevelsPolicy, Revision
 from plane.ext.knowledge.revision_views import RevisionBase, revision_data
 from plane.ext.knowledge.scope import name_of
+from plane.ext.knowledge.standing import Standing
 from plane.ext.knowledge.views import KnowledgeBase, LevelsEndpoint, _error, doc_data, entry_data
 from plane.ext.session import Session
 
@@ -64,6 +65,16 @@ def decider(user, slug):
     # with no readable identity config nobody decides, so nobody is offered to
     reviewer = identities.readable() and bool(policy) and me in levels.reviewers(levels.load(policy.workspace_id))
     return lambda card: owner or (card["waits_on"] == "review" and reviewer and str(card["proposed_by"]) != me)
+
+
+def cards(reader, rows, decides):
+    """Waiting proposals as the web app shows them: whether this user may decide each, and what keeps it from an
+    accept."""
+    rows, marks = list(rows), Standing(reader)
+    shown = revision_data(reader, rows)
+    for card, revision in zip(shown, rows, strict=True):
+        card.update(can_decide=decides(card), group=group_of(revision.operations), **marks.of(revision))
+    return shown
 
 
 def title_of(doc):
@@ -235,13 +246,9 @@ class InboxEndpoint(Session, RevisionBase):
     def get(self, request, slug):
         reader, decides = Reader(request.user, slug), decider(request.user, slug)
 
-        def cards(who):
+        def listed(who):
             found = self.rows(reader).filter(pk__in=waiting_on(reader, who).values("pk"))
-            rows = list(found.order_by("-created_at", "id")[:LISTED])
-            shown = revision_data(reader, rows)
-            for card, revision in zip(shown, rows, strict=True):
-                card["can_decide"] = decides(card)
-                card["group"] = group_of(revision.operations)
+            shown = cards(reader, found.order_by("-created_at", "id")[:LISTED], decides)
             return {"total": found.count(), "results": shown, "groups": counted(found)}
 
-        return Response({"owner": cards("owner"), "review": cards("review")})
+        return Response({"owner": listed("owner"), "review": listed("review")})

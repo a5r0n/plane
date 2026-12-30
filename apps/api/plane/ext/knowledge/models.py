@@ -517,6 +517,8 @@ class Revision(KnowledgeModel):
         PROPOSED = "proposed"
         APPLIED = "applied"
         REJECTED = "rejected"
+        WITHDRAWN = "withdrawn"  # by its proposer
+        REPLACED = "replaced"  # by a later proposal; it waits again if that one is rejected or withdrawn
 
     workspace = models.ForeignKey("db.Workspace", on_delete=models.CASCADE, related_name="squadron_revisions")
     doc = models.ForeignKey(Doc, on_delete=models.CASCADE, null=True, blank=True, related_name="revisions")
@@ -553,6 +555,8 @@ class Revision(KnowledgeModel):
     # the work item whose review decides it
     item = models.ForeignKey("db.Issue", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     plan = models.JSONField(null=True, blank=True)  # {"comment", "quote"} or {"entry"}: where the owner approved it
+    # the proposal this one is a later version of
+    replaces = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True, related_name="successors")
 
     class Meta:
         db_table = "squadron_ext_knowledge_revisions"

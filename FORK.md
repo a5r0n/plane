@@ -841,8 +841,8 @@ dispatches on it must be in every project its items build on.
   its creation. One that never started has
   no `since` and no answers.
 - **Nothing else clears the owner's words**, except that their own delete of a comment takes it off, and nothing
-  of it is kept. Other words put a row back, and so does rejecting the revision. A comment that someone else
-  edits or deletes stays, as does one deleted with no sign of who did it (`_taken_back`), a replaced note, and a
+  of it is kept. Other words put a row back, and so does rejecting, withdrawing or replacing the revision. A comment
+  that someone else edits or deletes stays, as does one deleted with no sign of who did it (`_taken_back`), a replaced note, and a
   note whose step was deleted; `changed` says which (`edited`, `deleted`, `purged`, `replaced`). A note stays when
   its owner deletes only the comment it posted. Deleting a step takes its citations and local mark along, so its
   note comes back.
@@ -871,7 +871,7 @@ dispatches on it must be in every project its items build on.
 | a comment or step note; the item's own state, relation or label             | yes                               |
 | an applied revision of the item's own spec, such as its `changes`           | yes                               |
 | a foldback mark or a local mark, set or taken back                          | none                              |
-| a proposed or rejected revision, whatever its doc                           | none                              |
+| a proposed, rejected, withdrawn or replaced revision, whatever its doc      | none                              |
 | an applied revision of any other doc: a feature's sources, a design settled | one with no item, in each project |
 | another implementer closed, reopened, deleted, or its relation changed      | on that item, or on the idea      |
 | the identity config, a Repo record's `github`                               | none, or one with no item         |
@@ -963,6 +963,20 @@ it stays proposed. An accept may add `"leave_out"`, the indexes of operations to
 `"note"`, which it then needs. The rest apply as the revision, and those left out are saved as a new rejected
 revision with the same proposer, reason, cause and item, and the note. It can't leave out every operation. When
 the rest can't apply on their own, it answers 409 and the revision stays proposed, whole.
+
+**Withdrawing.** `{"decision": "withdraw"}`, with or without a `note`, takes a waiting revision back. Only the account
+that proposed it may, so not an owner or a reviewer either: they reject. It becomes `withdrawn` and stays in the history.
+
+**Replacing.** A proposal may name the waiting one it is a later version of: `"replaces": <revision id>`. Both change the
+same doc, and the caller can read the old one, whoever proposed it. The old one becomes `replaced`, its `replaced_by`
+names the new one, and it can't be decided. When the new one is rejected or withdrawn, the old one is `proposed` again.
+Naming one that is replaced already answers 409 with the latest one. The new one waits on whoever decides the old one, or
+on the owner when its own changes need that: it takes the higher `level`, the old one's `rules` and, naming no item, its
+`item`. So a version that would apply at once waits, unless it is an owner's word.
+
+**Two on one thing** (`standing.py`). While a newer waiting revision changes the same entry, or the same doc, record,
+`changes` or policy, accepting the older one answers 409, and a merge doesn't apply it. `leave_out` counts: what is left
+of the older one may touch nothing the newer does.
 
 Two more fields place a revision, both optional. `item` (`"KEY-12"`) is the open work item whose code
 causes the change and whose review decides it. For a spec or design it is the doc's own item (the
@@ -1122,6 +1136,9 @@ the revision's id and the addresses it touched, never the text. The item's activ
   of each. What waits on the owner is grouped by each card's `group` (`browse.group_of`): `status` (it only moves
   doc or feature statuses), then `retire` (it only retires entries), each with one Accept and Reject for the ticked
   cards, then `read`, where each operation is a ticked line and Accept leaves out the unticked ones with a note.
+  Every card says when it is `out_of_date` (the comparison an accept makes, against how things stand now), and names in
+  `overlaps` the other waiting proposals that change the same thing, each `newer` or not. One that is out of date or has
+  a newer one shows no Accept, only Reject, and a group's Accept skips it. The Spec panel's proposals say the same.
   A retirement shows struck through and a status change as one line, old → new. Each list's `groups` counts every
   waiting row, not only those shown, as the index's `waiting.groups` does. Accept and Reject show only to an
   account that may decide that one; the decide route still checks. Read from `knowledge/inbox/`. The push opens this path, so `INBOX` in `notify.py` and the web route change together.
@@ -1252,7 +1269,8 @@ API token, project), then checks cross-service flows:
   design, changes a feature and links a page agents can't open; of a feature with no item; and of an ops item.
   Then the foldback list of an item created already started: the owner's comment is on it until an agent's
   revision cites it. A step with `wait: foldback` finishes at once on an empty list, and else when the last answer is
-  marked. The stack's worker writes no state history; pytest covers that.
+  marked. The stack's worker writes no state history; pytest covers that. One proposal replaces another, and its
+  proposer withdraws first the one and then the other, which nobody else may.
 - `tests/knowledge-pages.test.ts`: the knowledge pages in a real browser, in a workspace of its own. Every form of
   entry address but `group:` (nothing creates one over the API; component tests cover it) is tapped in a doc page,
   an inbox card and an item comment, and opens its entry, in view. The owner accepts two proposals and rejects
