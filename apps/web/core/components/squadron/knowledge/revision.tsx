@@ -125,6 +125,14 @@ export const RevisionBody = observer(function RevisionBody({ revision, bare = fa
               : <LinkedText text={revision.note} />
             </>
           )}
+          {revision.replaced_by && (
+            <>
+              , with{" "}
+              <a href={`#revision-${revision.replaced_by}`} className={LINK}>
+                a later proposal
+              </a>
+            </>
+          )}
         </div>
       )}
     </div>

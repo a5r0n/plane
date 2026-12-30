@@ -505,6 +505,16 @@ describe("a proposal that can't be accepted as it stands", () => {
     expect(await screen.findByText(label)).toBeTruthy();
     expect(screen.getByText(new RegExp(`^${label} by`))).toBeTruthy();
   });
+
+  it("links to the one that replaced it, in the same history", async () => {
+    const old = proposal({ id: "old", status: "replaced", waits_on: null, replaced_by: "new" });
+    const results = [proposal({ id: "new", replaces: "old", reason: "Better." }), old];
+    api.revisions.mockResolvedValue({ results, next_page_results: false, next_cursor: "" });
+    renderAt("/acme/knowledge/?address=charter", <History address="charter" />);
+    const link = await screen.findByText("a later proposal");
+    const target = document.querySelector(link.getAttribute("href") ?? "");
+    expect(target?.textContent).toContain("Better.");
+  });
 });
 
 describe("the inbox in groups", () => {

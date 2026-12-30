@@ -48,6 +48,8 @@ export type TRevision = {
   operations: TOperation[];
   /** The proposal this one is a later version of. */
   replaces?: string | null;
+  /** The later version that stands for this one now. */
+  replaced_by?: string | null;
   challenge: { rule: string | null; why?: string; alternative?: string; improves?: string } | null;
   cause: { item: string; comment: string | null; step: string | null; quote: string } | null;
   proposed_by: string | null;

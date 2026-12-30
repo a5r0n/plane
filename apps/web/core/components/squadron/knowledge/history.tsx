@@ -33,7 +33,11 @@ export function History({ address }: { address: string }) {
   return (
     <Section title="Revisions">
       {rows.map((row) => (
-        <details key={row.id} className="min-w-0 rounded-md border border-subtle bg-layer-1">
+        <details
+          key={row.id}
+          id={`revision-${row.id}`}
+          className="min-w-0 scroll-mt-4 rounded-md border border-subtle bg-layer-1"
+        >
           <summary className="flex min-h-11 cursor-pointer items-center gap-2 p-2 text-13 text-primary">
             <Chip tone={row.status === "proposed" ? "warning" : undefined}>{LABELS[row.status]}</Chip>
             <span className="min-w-0 flex-1 truncate">{row.reason}</span>
