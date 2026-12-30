@@ -4,34 +4,32 @@
  * See the LICENSE file for details.
  */
 
-import { execFileSync } from "node:child_process";
 import { defineAdapter, processHost } from "look";
 import { here, signIn, workspace } from "./seed.ts";
+
+const SLOW_START = 1_200_000;
 
 /** Playwright gives the app's start 2 minutes, and a build can take longer. `look serve` has no limit, and no test. */
 async function allowSlowStart() {
   const { test } = await import("look/test");
   try {
-    test.info().setTimeout(1_200_000);
+    test.info().setTimeout(SLOW_START);
   } catch {}
 }
 
 const stack = processHost(
   {
-    build: "./stack.sh build",
-    command: "exec ./stack.sh up",
+    command: "exec ./stack.sh",
     health: "/api/instances/",
     env: ({ port }) => ({
       LOOK_STACK: `plane-look-${process.pid}-${port}`,
       E2E_WEB_PORT: String(port),
     }),
-    // Every test makes a workspace of its own. Only Plane's limits on requests a minute, kept in Redis, would add up.
-    reset: ({ env }) => {
-      execFileSync("docker", ["--context", "default", "exec", `${env.LOOK_STACK}-redis-1`, "valkey-cli", "flushall"]);
-    },
+    // every test makes a workspace of its own
+    reset: () => {},
   },
-  // the first start on a set of migrations runs them all
-  { healthTimeout: 600_000, termTimeout: 30_000 }
+  // builds the images, and the first start on a set of migrations runs them all
+  { healthTimeout: SLOW_START, termTimeout: 30_000 }
 );
 
 export default defineAdapter({

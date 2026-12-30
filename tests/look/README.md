@@ -9,7 +9,7 @@ You need Docker, `setsid` (Linux) and the Node version in the root `package.json
 ```bash
 look --list                          # the scenarios and their screens
 look knowledge --both                # phone and desktop
-look item doc:charter                # another screen, with that scenario's data
+look item doc:E2E-1/spec              # another screen, with that scenario's data
 look item --do "tap Must hold"       # one more action
 ```
 

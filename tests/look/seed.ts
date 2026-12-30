@@ -4,6 +4,7 @@
  * See the LICENSE file for details.
  */
 
+import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import type { ApiClient, BrowserSession } from "../e2e/src/plane";
@@ -29,6 +30,9 @@ export async function workspace(env: Record<string, string>) {
   const { createWorkspace, PASSWORD } = await import("../e2e/src/workspace");
 
   const { user, userId } = await signInAdmin();
+  // Redis holds the limits on requests a minute, which tests would use up, and an answer that Plane isn't set up yet,
+  // when a health check asked during the sign-up.
+  execFileSync("docker", ["--context", "default", "exec", `${env.LOOK_STACK}-redis-1`, "valkey-cli", "flushall"]);
   await writeFile(`/tmp/${env.LOOK_STACK}/config/step-effects.json`, JSON.stringify({ owners: [userId] }));
   const { workspaceSlug: slug, projectId, apiKey, agentKey } = await createWorkspace(user);
   await patch(user, `/api/workspaces/${slug}/`, { name: "Look" });
