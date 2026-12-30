@@ -68,7 +68,7 @@ def _short(value):
     value = {key: _short(inner) for key, inner in value.items()}
     body = value.get("body") if "address" in value else None
     if body and len(body) > MAX_STATEMENT and value.get("section") not in STATED:
-        return {**value, "body": body.strip().splitlines()[0][:MAX_STATEMENT], "cut": True}
+        return {**value, "body": (body.strip().splitlines() or [body])[0][:MAX_STATEMENT], "cut": True}
     return value
 
 

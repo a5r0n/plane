@@ -471,6 +471,12 @@ def test_a_long_goal_or_override_is_cut_where_it_repeats(ask, full):
     assert [(row["body"], row["cut"]) for row in (mine, theirs, over)] == [("**The contract**", True)] * 3
 
 
+def test_a_long_text_of_blanks_the_database_takes_does_not_break_the_answer(ask, full):
+    blank = say(full.docs[3], "\u00a0" * (MAX_STATEMENT + 1), "text")
+    [row] = [row for row in ask(full.item)["binding"] if row["address"] == blank.address]
+    assert row["body"] == "\u00a0" * MAX_STATEMENT and row["cut"] is True
+
+
 def test_a_change_past_the_cut_moves_the_version(ask, full):
     long = say(full.docs[3], LONG, "text")
     before = ask(full.item)
