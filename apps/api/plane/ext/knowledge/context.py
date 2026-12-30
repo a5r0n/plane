@@ -17,7 +17,7 @@ from plane.ext.effects.core import CLOSED_GROUPS
 from plane.ext.epics.scope import epic_scope
 from plane.ext.knowledge.access import Reader
 from plane.ext.knowledge.addresses import AddressError, parse
-from plane.ext.knowledge.models import Doc, Entry, Revision
+from plane.ext.knowledge.models import MAX_STATEMENT, Doc, Entry, Revision
 from plane.ext.knowledge.operations import RevisionError
 from plane.ext.knowledge.revisions import find_item
 from plane.ext.knowledge.scope import ENDED, LARGE, Scope, Walk, address_of_feature, is_goal, name_of
@@ -28,6 +28,7 @@ from plane.ext.models import StepBlock
 from plane.ext.session import Session
 
 RELATED = 100  # blockers and siblings listed, together
+STATED = {"Must hold", "Out of scope", "Done", "Open questions"}  # a text here is itself the statement: never cut
 
 
 @epic_scope("all")
@@ -51,7 +52,24 @@ def context(reader, scope):
         "over_budget": _over_budget(scope),
         "stopped": scope.stopped,  # last: the lists above may add to it
     }
-    return {"version": version(data), **data}
+    answer = {"version": version(data), **data}  # of the full words, so a change past a cut moves it too
+    answer["binding"] = [
+        {key: value for key, value in row.items() if value not in ("", None, [])} for row in data["binding"]
+    ]
+    return _short(answer)
+
+
+def _short(value):
+    """`value` with every long text cut to its first line. Reading its address gives the rest."""
+    if isinstance(value, list):
+        return [_short(inner) for inner in value]
+    if not isinstance(value, dict):
+        return value
+    value = {key: _short(inner) for key, inner in value.items()}
+    body = value.get("body") if "address" in value else None
+    if body and len(body) > MAX_STATEMENT and value.get("section") not in STATED:
+        return {**value, "body": body.strip().splitlines()[0][:MAX_STATEMENT], "cut": True}
+    return value
 
 
 def version(data):

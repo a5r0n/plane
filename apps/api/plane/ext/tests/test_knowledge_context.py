@@ -14,6 +14,7 @@ from rest_framework.test import APIClient
 
 from plane.db.models import APIToken, IssueLabel, IssueLink, IssueRelation, Label, ProjectMember, State
 from plane.ext.knowledge.models import (
+    MAX_STATEMENT,
     Doc,
     Entry,
     Feature,
@@ -401,7 +402,7 @@ def test_what_binds_goes_by_kind_and_by_section(ask, workspace, normal, bound, d
     entry = say(made, "The words.", kind, section)
     expected = [(entry.address, "The words.", entry.reason, kind)] if bound else []
     found = ask(normal)["binding"]
-    assert [(row["address"], row["body"], row["reason"], row["kind"]) for row in found] == expected
+    assert [(row["address"], row["body"], row.get("reason", ""), row["kind"]) for row in found] == expected
 
 
 def test_available_has_what_does_not_bind(ask, workspace, normal):
@@ -418,6 +419,67 @@ def test_available_has_what_does_not_bind(ask, workspace, normal):
     assert data["incidents"] == [{"address": f"{design.address}#I1", "body": "It fell over.", "reason": ""}]
 
 
+# the length
+
+
+LONG = "**The contract**\n\n" + "Every word of it. " * 500
+
+
+def test_a_long_text_comes_as_its_first_line_and_the_rest_whole(ask, clients, workspace, full):
+    """Nothing that binds goes missing or moves, and only a long text outside a statement's section is cut."""
+    design, spec = full.docs[3], full.docs[0]
+    most = "x" * MAX_STATEMENT
+    whole = [
+        say(design, most, "text"),
+        say(design, most, "rule"),
+        say(design, most, "question", "Open questions"),
+        say(design, LONG, "text", "Open questions"),
+        *(say(spec, LONG, "text", section) for section in ("Must hold", "Out of scope", "Done")),
+    ]
+    before = [row["address"] for row in ask(full.item)["binding"]]
+    size = len(json.dumps(ask(full.item)))
+    long = say(design, LONG, "text")
+    line = say(design, most + "y", "text")
+    data = ask(full.item)
+    rows = {row["address"]: row for row in data["binding"]}
+    assert [address for address in rows if address not in (long.address, line.address)] == before
+    assert len(rows) == len(before) + 2
+    for entry in whole:
+        assert rows[entry.address]["body"] == entry.body and "cut" not in rows[entry.address]
+    assert rows[long.address] == {
+        "address": long.address,
+        "kind": "text",
+        "section": "Rules and decisions",
+        "body": "**The contract**",
+        "confirmed": False,
+        "cut": True,
+    }
+    assert rows[line.address]["body"] == most and rows[line.address]["cut"] is True
+    assert len(json.dumps(data)) - size < 1000
+    url = f"/api/v1/workspaces/{workspace.slug}/knowledge/entries/"
+    assert clients.api_key.get(url, {"address": long.address}).json()["body"] == LONG
+
+
+def test_a_long_goal_or_override_is_cut_where_it_repeats(ask, full):
+    say(full.docs[0], LONG, "text", "Goal")
+    say(Doc.objects.create(workspace=full.item.workspace, kind="spec", issue=full.sibling), LONG, "text", "Goal")
+    say(full.docs[10], LONG, "text", reason="Why.", overrides=full.docs[15].entries.get())
+    data = ask(full.item)
+    [mine] = data["available"]["docs"][0]["goal"]
+    [theirs] = next(row for row in data["available"]["related"] if row["title"] == "Sibling")["goal"]
+    [over] = next(row for row in data["binding"] if row["address"] == "charter#R1")["overridden_by"]
+    assert [(row["body"], row["cut"]) for row in (mine, theirs, over)] == [("**The contract**", True)] * 3
+
+
+def test_a_change_past_the_cut_moves_the_version(ask, full):
+    long = say(full.docs[3], LONG, "text")
+    before = ask(full.item)
+    Entry.objects.filter(pk=long.pk).update(body=LONG + "And one more.")
+    after = ask(full.item)
+    assert after["binding"] == before["binding"] and after["version"] != before["version"]
+    assert ask(full.item, fields="version") == {"version": after["version"]}
+
+
 # which rule wins
 
 
@@ -429,7 +491,7 @@ def test_an_accepted_override_stands_beside_the_charter_rule(ask, full):
         {"address": over.address, "body": "Not here.", "reason": "This repo has no CI."}
     ]
     assert data[over.address]["overrides"] == "charter#R1"
-    assert data["repo:api/profile#R1"]["overridden_by"] == []
+    assert "overridden_by" not in data["repo:api/profile#R1"]
 
 
 @pytest.mark.parametrize("kind, section", [("fact", "Deploy"), ("behaviour", "Runbook"), ("text", "Conventions")])
@@ -451,7 +513,7 @@ def test_a_parents_override_shows_only_as_its_must_hold(ask, full):
 def test_a_proposed_override_is_only_pending(ask, full):
     waiting = propose(full.docs[10], operations=[{"op": "add", "overrides": "charter#R1"}])
     data = ask(full.item)
-    assert next(row for row in data["binding"] if row["address"] == "charter#R1")["overridden_by"] == []
+    assert "overridden_by" not in next(row for row in data["binding"] if row["address"] == "charter#R1")
     assert [row["revision"] for row in data["available"]["pending"]] == [str(waiting.pk)]
 
 
@@ -461,14 +523,14 @@ def test_an_override_out_of_scope_does_not_show(ask, full, workspace, project):
     profile = write(workspace, "repo_profile", repo=other)
     say(profile, "Elsewhere.", overrides=full.docs[15].entries.get())
     data = ask(full.item)
-    assert all(row["overridden_by"] == [] for row in data["binding"]) and "Elsewhere" not in json.dumps(data)
+    assert all("overridden_by" not in row for row in data["binding"]) and "Elsewhere" not in json.dumps(data)
 
 
 def test_a_floor_rule_gives_way_to_nothing(ask, full):
     ruled = full.docs[15].entries.get()
     say(full.docs[10], "Not here.", overrides=ruled)
     Entry.objects.filter(pk=ruled.pk).update(floor=True)
-    assert all(row["overridden_by"] == [] for row in ask(full.item)["binding"])
+    assert all("overridden_by" not in row for row in ask(full.item)["binding"])
 
 
 def test_a_challenged_rule_shows_the_pending_challenge(ask, full):
@@ -476,7 +538,7 @@ def test_a_challenged_rule_shows_the_pending_challenge(ask, full):
     said = {"why": "It blocks us.", "alternative": "Ask first.", "improves": "Speed."}
     waiting = propose(full.docs[10], challenge=said, challenged=rule)
     propose(full.docs[10], challenge=said, challenged=rule, status="rejected")
-    found = {row["address"]: row["challenges"] for row in ask(full.item)["binding"]}
+    found = {row["address"]: row.get("challenges", []) for row in ask(full.item)["binding"]}
     assert found.pop(rule.address) == [{"revision": str(waiting.pk), **said}]
     assert not any(found.values())
 

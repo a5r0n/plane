@@ -777,19 +777,25 @@ The answer:
 - `start`, `version`, and `binding`: every rule, decision, must hold, out of scope, done and open question, with
   its address and reason, in the order above, so the first of two that disagree wins. An entry binds by its
   kind, or by standing in a section of rules or under Open questions. A charter rule has the active entries in
-  scope that override it in `overridden_by` (never a floor rule), and `challenges` holds the pending ones.
+  scope that override it in `overridden_by` (never a floor rule), and `challenges` holds the pending ones. A row
+  leaves out what is empty: `reason`, `overrides`, `overridden_by` or `challenges`.
 - `available`: `docs` (summary, status, `why`, and any `goal`), `incidents`, `sources`, `related` (open items
   that block this one or share its parent, by title and Goal, 100 at most) and `pending` (proposals against a
   doc in scope).
 - `over_budget`: docs with more statements than their budget.
+
+An agent's client may refuse or set aside a very long answer, so a text longer than a statement may be (400
+characters) comes as its first line with `cut: true`, wherever it shows. Reading its address gives all of it. Every
+other kind of entry is whole, and so is a text under Must hold, Out of scope, Done or Open questions, where it is
+itself the statement.
 
 `sources` are the docs' source entries and the item's own links, each with `readable` and `required`, so an
 agent knows what it can't open. GitHub PR links and `https://claude.ai/code/session_...` links are left out. A
 link counts as required. It is readable when it points at this workspace, at the GitHub repo of a Repo record,
 or at the host of a source the charter marks readable.
 
-`version` is a hash of all the rest, with no times or citations in it. Of the order, only the docs' counts,
-since it says whose rule wins. It also moves when no knowledge changed: a sibling renamed, a link added, a proposal made. Callers who may read
+`version` is a hash of all the rest, before anything is cut or left out, with no times or citations in it. Of the
+order, only the docs' counts, since it says whose rule wins. It also moves when no knowledge changed: a sibling renamed, a link added, a proposal made. Callers who may read
 different things get different versions. `&fields=version` answers with it alone.
 
 **Readiness** (`readiness.py`): the v1 item reads take `fields=readiness`, and the web app reads
