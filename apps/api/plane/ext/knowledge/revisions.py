@@ -7,12 +7,13 @@
 import json
 import logging
 import re
+import uuid
 
 from django.db import transaction
 from django.utils import timezone
 
 from plane.db.models import Issue, IssueActivity, Project
-from plane.ext.knowledge import approvals, causes, confirming, identities, levels, notify, operations
+from plane.ext.knowledge import approvals, causes, confirming, identities, levels, notify, operations, standing
 from plane.ext.knowledge.access import Reader
 from plane.ext.knowledge.addresses import AddressError, parse
 from plane.ext.knowledge.models import Entry, Revision
@@ -24,7 +25,7 @@ from plane.utils.exception_logger import log_exception
 
 log = logging.getLogger("plane.ext.knowledge")
 
-FIELDS = ("address", "reason", "operations", "cause", "challenge", "item", "plan")
+FIELDS = ("address", "reason", "operations", "cause", "challenge", "item", "plan", "replaces")
 CHALLENGE = ("rule", "why", "alternative", "improves")
 JUDGED = {"planned", "challenge"}  # level 1 only if the proposer's claim is true, so somebody judges it
 REVIEWED = JUDGED | {"feature_forward"}  # never applied by a merge alone: a reviewer or an owner decides these
@@ -82,6 +83,61 @@ def read_item(reader, text):
     return item
 
 
+def find_replaced(reader, pk):
+    """The waiting proposal a new one names as its earlier version, locked, or None when it names none."""
+    if pk is None:
+        return None
+    try:
+        found = reader.revisions().filter(pk=uuid.UUID(pk)).values_list("pk", flat=True).first()
+    except (TypeError, ValueError, AttributeError):
+        found = None
+    if found is None:
+        raise RevisionError(f"replaces: no revision {pk!r} that you can read")
+    old = Revision.objects.select_for_update(of=("self",)).get(pk=found)
+    if old.status == Revision.Status.REPLACED:
+        latest = old
+        while latest.status == Revision.Status.REPLACED:
+            latest = _successor(latest)
+        raise Conflict(f"that revision was already replaced: the latest one is {latest.pk}, which is {latest.status}")
+    if old.status != Revision.Status.PROPOSED:
+        raise Conflict(f"only a waiting revision can be replaced: that one is {old.status}")
+    return old
+
+
+def _successor(revision):
+    gone = (Revision.Status.REJECTED, Revision.Status.WITHDRAWN)
+    return revision.successors.exclude(status__in=gone).get()
+
+
+def _replace(old, revision, proposer_id):
+    """Take `old` out of what waits, as `revision` is its later version."""
+    if old.address != revision.address and (old.doc_id is None or old.doc_id != revision.doc_id):
+        raise RevisionError(f"replaces: that revision changes {old.address}, not {revision.address}")
+    # an agent can't settle another's proposal, or one that waits behind its own, past who decides it
+    behind = old if revision.decided_by_id is None else None
+    while behind:
+        if behind.created_by_id != proposer_id and _rank(revision) < _rank(behind):
+            decider = "review" if behind.level == 1 else "owner"
+            raise RevisionError(
+                f"replaces: {behind.pk} waits on the {decider}, and this one wouldn't: propose it without replaces"
+            )
+        behind = behind.replaces
+    Revision.objects.filter(pk=old.pk).update(
+        status=Revision.Status.REPLACED, decided_by=proposer_id, decided_at=timezone.now()
+    )
+
+
+def _rank(revision):
+    return 2 if revision.level is None else revision.level
+
+
+def _wait_again(revision):
+    """What this proposal replaced waits again, now that this one never applies."""
+    Revision.objects.filter(pk=revision.replaces_id, status=Revision.Status.REPLACED).update(
+        status=Revision.Status.PROPOSED, decided_by=None, decided_at=None
+    )
+
+
 def propose(request, reader, writer, workspace, body):
     """Store a revision, applied when it is the owner's word or at L0. `reader` is what the caller reads,
     `writer` what they may change."""
@@ -101,6 +157,7 @@ def propose(request, reader, writer, workspace, body):
     decider = request.user.id if identities.is_owner(request.user.id) else None
 
     with transaction.atomic():
+        old = find_replaced(reader, body.get("replaces"))  # locked before the doc, in the order an accept takes them
         operations.lock(workspace.pk, address)
         edit = operations.Edit(workspace.pk, address, writer, request.user.id, cause)
         item = named or edit.issue
@@ -141,6 +198,7 @@ def propose(request, reader, writer, workspace, body):
             rules=rules,
             item=item,
             plan=plan,
+            replaces=old,
             **_proposer(request),
         )
         applies = decider is not None or (level == 0 and identities.readable())
@@ -158,6 +216,8 @@ def propose(request, reader, writer, workspace, body):
                 if op["op"] in ("edit", "supersede", "retire"):
                     op["result"]["touches"] = list(op["result"]["before"])
             revision.doc, revision.operations = doc, done
+        if old:
+            _replace(old, revision, request.user.id)
         revision.save(created_by_id=request.user.id)
         revision.projects.set(reached)
         if applies:
@@ -268,6 +328,8 @@ def _apply(revision, writer, decider, as_owner, actor_id, request=None):
     """Apply a locked revision. False, with its new level kept, when only the owner may now."""
     address = parse(revision.address)
     operations.lock(revision.workspace_id, address)
+    if held := standing.held_by(revision):
+        raise Conflict(f"a newer proposal, {held.pk}, changes the same thing: decide that one first")
     asked = [{key: value for key, value in op.items() if key != "result"} for op in revision.operations]
     trial = transaction.savepoint()
     try:
@@ -351,6 +413,24 @@ def _cause_of(revision):
     return causes.Cause((comment or step).issue, comment=comment, step=step, quote=revision.quote)
 
 
+def withdraw(request, pk, note=None):
+    """The proposer takes its own waiting proposal back."""
+    if note is not None and not isinstance(note, str):
+        raise RevisionError("a note is text")
+    if not Revision.objects.filter(pk=pk, created_by=request.user).exists():
+        raise Denied("only the account that proposed a revision can withdraw it")
+    with transaction.atomic():
+        return _close(request, _pending(pk), Revision.Status.WITHDRAWN, note or "")
+
+
+def _close(request, revision, status, note):
+    revision.status, revision.note = status, note.strip()
+    revision.decided_by_id, revision.decided_at = request.user.id, timezone.now()
+    revision.save()
+    _wait_again(revision)
+    return revision
+
+
 def reject(request, pk, note, as_owner):
     if not isinstance(note, str) or not note.strip():
         raise RevisionError("a rejection needs a note")
@@ -358,10 +438,7 @@ def reject(request, pk, note, as_owner):
         revision = _pending(pk)
         if not as_owner:
             _reviewable(revision, request.user.id)
-        revision.status, revision.note = Revision.Status.REJECTED, note.strip()
-        revision.decided_by_id, revision.decided_at = request.user.id, timezone.now()
-        revision.save()
-    return revision
+        return _close(request, revision, Revision.Status.REJECTED, note)
 
 
 def write_rows(revision, edit, reached, actor_id, request=None):

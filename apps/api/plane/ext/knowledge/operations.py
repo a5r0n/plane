@@ -140,7 +140,7 @@ def entry_state(entry):
         "status": entry.status,
         **{name: getattr(entry, name) for name in ENTRY_COLUMNS},
         "overrides": entry.overrides.address if entry.overrides else None,
-        "watches": [f"repo:{watch.repo.name}:{watch.path}" for watch in entry.watches.select_related("repo")],
+        "watches": [f"repo:{watch.repo.name}:{watch.path}" for watch in entry.watches.all()],
     }
 
 
@@ -249,6 +249,20 @@ class Edit:
             return True
         return issue.project_id in (self.reached_before if self.existed else self.reach())
 
+    def state(self, name):
+        """What a `doc`, `repo`, `feature`, `changes` or `levels` operation changes, as it stands; None while there
+        is none."""
+        if name == "levels":
+            row = LevelsPolicy.objects.filter(workspace_id=self.workspace_id).first()
+            return row and {"policy": row.policy}
+        if name == "changes":
+            links = FeatureChange.objects.filter(issue=self.on)
+            named = links.values_list("feature__project__identifier", "feature__slug")
+            return {"changes": sorted(str(Address("feature", project=p, name=s)) for p, s in named)}
+        if name == "doc":
+            return self.doc and {"summary": self.doc.summary, "status": self.doc.status, "budget": self.doc.budget}
+        return self.on and {"repo": repo_state, "feature": feature_state}[name](self.on)
+
     def run(self, operations):
         """Write every operation; returns them with a `result` each: what they touched, and how it was."""
         check(operations)
@@ -287,9 +301,10 @@ class Edit:
 
     def _levels(self, data):
         """Replace the whole policy."""
-        row = LevelsPolicy.objects.filter(workspace_id=self.workspace_id).first()
-        before = None if row is None else {"policy": row.policy}
-        row = row or LevelsPolicy(workspace_id=self.workspace_id)
+        before = self.state("levels")
+        row = LevelsPolicy.objects.filter(workspace_id=self.workspace_id).first() or LevelsPolicy(
+            workspace_id=self.workspace_id
+        )
         row.policy = data["policy"]
         self._save(row)
         members = WorkspaceMember.objects.filter(workspace_id=self.workspace_id, is_active=True)
@@ -309,7 +324,7 @@ class Edit:
         return out
 
     def _repo(self, data):
-        before = None if self.on is None else repo_state(self.on)
+        before = self.state("repo")
         repo = self.on or Repo(workspace_id=self.workspace_id, name=self.address.name)
         for field in ("kind", "github", "default_branch", "owner_merges"):
             if field in data:
@@ -329,7 +344,7 @@ class Edit:
         return {"before": before}
 
     def _feature(self, data):
-        before = None if self.on is None else feature_state(self.on)
+        before = self.state("feature")
         feature = self.on
         if feature is None:
             project = self.reader.visible_projects().filter(identifier=self.address.project).first()
@@ -371,17 +386,13 @@ class Edit:
         return out
 
     def _changes(self, data):
+        before = self.state("changes")
         links = FeatureChange.objects.filter(issue=self.on)
-        before = sorted(str(Address("feature", project=p, name=s)) for p, s in self._changed(links))
         for feature in self._features(data.get("remove", [])):
             links.filter(feature=feature).delete()
         for feature in self._features(data.get("add", [])):
             FeatureChange.objects.get_or_create(issue=self.on, feature=feature)
-        return {"before": {"changes": before}}
-
-    @staticmethod
-    def _changed(links):
-        return links.values_list("feature__project__identifier", "feature__slug")
+        return {"before": before}
 
     def _features(self, values):
         out = []
@@ -422,9 +433,7 @@ class Edit:
         return self.doc
 
     def _doc(self, data):
-        before = None
-        if self.doc is not None:
-            before = {"summary": self.doc.summary, "status": self.doc.status, "budget": self.doc.budget}
+        before = self.state("doc")
         if "anchor" in data:
             if self.address.form != "reference" or self.doc is not None:
                 raise RevisionError("doc: only a new reference takes an anchor")

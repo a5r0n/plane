@@ -11,7 +11,7 @@ from rest_framework.response import Response
 
 from plane.ext.knowledge import identities, specs
 from plane.ext.knowledge.access import Reader
-from plane.ext.knowledge.browse import LISTED, decider
+from plane.ext.knowledge.browse import LISTED, cards, decider
 from plane.ext.knowledge.models import Doc, Revision
 from plane.ext.knowledge.readiness import readiness
 from plane.ext.knowledge.revision_views import RevisionBase, revision_data
@@ -43,15 +43,13 @@ class SpecPanelEndpoint(Session, RevisionBase):
         if doc is None:
             return Response(panel)
         rows = self.rows(reader)
-        decides = decider(request.user, slug)
-        proposals = revision_data(
+        proposals = cards(
             reader,
             rows.filter(
                 Q(doc=doc) | Q(doc__isnull=True, address=panel["address"]), status=Revision.Status.PROPOSED
             ).order_by("-created_at", "id")[:LISTED],
+            decider(request.user, slug),
         )
-        for card in proposals:
-            card["can_decide"] = decides(card)
         data = doc_data(reader, doc)
         panel.update(doc=data, baseline=baseline_of(doc, me), changes=changes(reader, rows, doc), proposals=proposals)
         if data["entries"] or proposals:  # an empty spec shows no panel, so its readiness isn't worked out

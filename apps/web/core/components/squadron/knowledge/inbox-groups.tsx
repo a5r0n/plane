@@ -10,6 +10,7 @@ import { FinishForm } from "../steps/track/finish-form";
 import { changesOf } from "./changes";
 import { AddressLink, LinkedText } from "./linked-text";
 import { Markdown } from "./markdown";
+import { acceptable, Marks } from "./marks";
 import { ChangeView, RevisionBody } from "./revision";
 import { refusal } from "./service";
 import type { TDecision, TOperation, TProposal } from "./types";
@@ -60,11 +61,12 @@ export function QuickGroup({ title, about, proposals, onDecide }: GroupProps) {
   const [busy, setBusy] = useState(false);
   const decidable = proposals.filter((one) => one.can_decide);
   const ticked = decidable.filter((one) => !unticked.includes(one.id));
+  const accepted = ticked.filter(acceptable);
 
   const run = async (decision: TDecision) => {
     setBusy(true);
     const refused: Record<string, string> = {};
-    for (const one of ticked) {
+    for (const one of decision.decision === "accept" ? accepted : ticked) {
       try {
         // one at a time: each decision changes the inbox the next one is read against
         // oxlint-disable-next-line no-await-in-loop
@@ -91,6 +93,7 @@ export function QuickGroup({ title, about, proposals, onDecide }: GroupProps) {
           const line = (
             <span className="flex min-w-0 flex-1 flex-col gap-1 text-13 text-primary">
               <AddressLink address={one.address} className="text-12" />
+              <Marks proposal={one} />
               {numbered(one.operations).map(({ operation, key }) => (
                 <OperationLine key={key} operation={operation} doc={one.address} />
               ))}
@@ -141,13 +144,15 @@ export function QuickGroup({ title, about, proposals, onDecide }: GroupProps) {
             </fieldset>
           ) : (
             <div className="flex flex-wrap gap-2">
-              <Button
-                className={ACTION}
-                disabled={busy || !ticked.length}
-                onClick={() => void run({ decision: "accept" })}
-              >
-                {ticked.length === proposals.length ? `Accept all ${ticked.length}` : `Accept ${ticked.length}`}
-              </Button>
+              {decidable.some(acceptable) && (
+                <Button
+                  className={ACTION}
+                  disabled={busy || !accepted.length}
+                  onClick={() => void run({ decision: "accept" })}
+                >
+                  {accepted.length === proposals.length ? `Accept all ${accepted.length}` : `Accept ${accepted.length}`}
+                </Button>
+              )}
               <Button
                 variant="secondary"
                 className={ACTION}
@@ -176,6 +181,7 @@ export function ReadCard({ proposal, onDecide }: { proposal: TProposal; onDecide
   const [error, setError] = useState("");
   const count = proposal.operations.length;
   const kept = count - unticked.length;
+  const canAccept = acceptable(proposal);
   const blocked = busy || kept === 0 || (unticked.length > 0 && !note.trim());
 
   const decide = async (decision: TDecision) => {
@@ -212,6 +218,7 @@ export function ReadCard({ proposal, onDecide }: { proposal: TProposal; onDecide
           {count} {count === 1 ? "line" : "lines"}
         </span>
       </div>
+      <Marks proposal={proposal} />
       <ul className="flex min-w-0 flex-col">
         {numbered(proposal.operations).map(({ operation, at, key: id }) => {
           const line = (
@@ -221,7 +228,7 @@ export function ReadCard({ proposal, onDecide }: { proposal: TProposal; onDecide
           );
           return (
             <li key={id} className="border-b border-subtle last:border-b-0">
-              {proposal.can_decide ? (
+              {canAccept ? (
                 <label className={TICK}>
                   <input
                     type="checkbox"
@@ -259,7 +266,7 @@ export function ReadCard({ proposal, onDecide }: { proposal: TProposal; onDecide
           </fieldset>
         ) : (
           <div className="flex min-w-0 flex-col gap-2">
-            {unticked.length > 0 && kept > 0 && (
+            {canAccept && unticked.length > 0 && kept > 0 && (
               <textarea
                 aria-label="Note for the lines left out"
                 className="min-h-16 w-full rounded-md border border-subtle bg-layer-1 p-2 text-13 text-primary outline-none placeholder:text-placeholder"
@@ -269,13 +276,15 @@ export function ReadCard({ proposal, onDecide }: { proposal: TProposal; onDecide
               />
             )}
             <div className="flex flex-wrap items-center gap-2">
-              <Button className={ACTION} disabled={blocked} onClick={() => void accept()}>
-                {unticked.length ? `Accept ${kept} of ${count}` : "Accept"}
-              </Button>
+              {canAccept && (
+                <Button className={ACTION} disabled={blocked} onClick={() => void accept()}>
+                  {unticked.length ? `Accept ${kept} of ${count}` : "Accept"}
+                </Button>
+              )}
               <Button variant="secondary" className={ACTION} disabled={busy} onClick={() => setRejecting(true)}>
                 Reject
               </Button>
-              {unticked.length > 0 && (
+              {canAccept && unticked.length > 0 && (
                 <span className="text-12 text-tertiary">Unticked lines go back with your note.</span>
               )}
             </div>

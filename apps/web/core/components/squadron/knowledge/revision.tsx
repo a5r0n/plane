@@ -16,6 +16,15 @@ import { AddressLink, LINK, LinkedText, wide } from "./linked-text";
 import { Markdown } from "./markdown";
 import type { TRevision } from "./types";
 
+/** A revision's status, for people. */
+export const LABELS: Record<TRevision["status"], string> = {
+  proposed: "Proposed",
+  applied: "Applied",
+  rejected: "Rejected",
+  withdrawn: "Withdrawn",
+  replaced: "Replaced",
+};
+
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
 
 function Side({ label, text, words }: { label: string; text: string | null; words?: boolean }) {
@@ -108,7 +117,7 @@ export const RevisionBody = observer(function RevisionBody({ revision, bare = fa
       </div>
       {revision.status !== "proposed" && (
         <div className="text-12 text-tertiary">
-          {revision.status === "applied" ? "Applied" : "Rejected"}
+          {LABELS[revision.status]}
           {revision.decided_by ? ` by ${nameOf(revision.decided_by)}` : ""}
           {revision.decided_at ? ` on ${day(revision.decided_at)}` : ""}
           {revision.note && (

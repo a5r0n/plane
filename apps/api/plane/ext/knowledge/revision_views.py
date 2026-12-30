@@ -93,6 +93,11 @@ def revision_data(reader, rows):
         for issue in reader.issues().filter(pk__in=wanted).select_related("project")
     }
 
+    replaced = [row.pk for row in rows if row.status == Revision.Status.REPLACED]
+    gone = (Revision.Status.REJECTED, Revision.Status.WITHDRAWN)
+    later = Revision.objects.filter(replaces__in=replaced).exclude(status__in=gone) if replaced else ()
+    replaced_by = {row.replaces_id: row.pk for row in later}
+
     def cause_of(row):
         said = row.cause_comment or row.cause_step
         if said is None or said.issue_id not in items:
@@ -131,6 +136,8 @@ def revision_data(reader, rows):
             "reason": row.reason,
             "operations": [names.operation(op) for op in row.operations],
             "challenge": challenge_of(row),
+            "replaces": row.replaces_id,
+            "replaced_by": replaced_by.get(row.pk),
             "cause": cause_of(row),
             "proposed_by": row.created_by_id,
             "provenance": {
@@ -268,24 +275,28 @@ class RevisionDetailEndpoint(RevisionBase):
 
 class DecideEndpoint(RevisionBase):
     """POST {"decision": "accept"} or {"decision": "reject", "note": ...}: an owner, or at L1 a reviewer. An accept may
-    add "leave_out": [operation indexes] and a "note": those go back to the proposer, rejected; the rest apply."""
+    add "leave_out": [operation indexes] and a "note": those go back to the proposer, rejected; the rest apply.
+    {"decision": "withdraw"}, with or without a "note": its proposer, and nobody else."""
 
     http_method_names = ["post"]
 
     def post(self, request, slug, pk):
         if not Reader(request.user, slug).revisions().filter(pk=pk).exists():
             return _error("Revision not found", status.HTTP_404_NOT_FOUND)
+        body = request.data if isinstance(request.data, dict) else {}
+        decision = body.get("decision")
+        if decision == "withdraw":
+            return self.answer(request, slug, lambda: revisions.withdraw(request, pk, body.get("note")))
         try:
             owner = str(request.user.id) in identities.owners()
         except identities.IdentityError as exc:
             return _error(f"nothing can be decided: {exc}", status.HTTP_503_SERVICE_UNAVAILABLE)
         workspace = Workspace.objects.get(slug=slug)
         if not owner and str(request.user.id) not in levels.reviewers(levels.load(workspace.pk)):
-            return _error("only an owner account decides a revision", status.HTTP_403_FORBIDDEN)
-        body = request.data if isinstance(request.data, dict) else {}
-        decision = body.get("decision")
+            text = "only an owner account decides a revision; its proposer may withdraw it"
+            return _error(text, status.HTTP_403_FORBIDDEN)
         if decision not in ("accept", "reject"):
-            return _error("decision is accept or reject")
+            return _error("decision is accept, reject or withdraw")
         if decision == "reject":
             return self.answer(request, slug, lambda: revisions.reject(request, pk, body.get("note"), owner))
         writer = Reader(request.user, slug, writing=True)

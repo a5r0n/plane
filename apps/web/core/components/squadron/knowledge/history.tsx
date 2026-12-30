@@ -8,11 +8,9 @@ import { useParams } from "next/navigation";
 import useSWRInfinite from "swr/infinite";
 import { Button } from "@plane/propel/button";
 import { Chip, Notice, Section } from "./parts";
-import { RevisionBody } from "./revision";
+import { LABELS, RevisionBody } from "./revision";
 import { knowledge } from "./service";
 import type { TRevisionPage } from "./types";
-
-const LABELS = { proposed: "Proposed", applied: "Applied", rejected: "Rejected" };
 
 /** A doc's revisions, newest first; nothing at all when it has none. */
 export function History({ address }: { address: string }) {
