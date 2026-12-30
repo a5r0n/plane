@@ -10,7 +10,8 @@ import { useParams } from "next/navigation";
 import { Button } from "@plane/propel/button";
 import { cn } from "@plane/utils";
 import { itemPath } from "../knowledge/addresses";
-import { AddressLink, LinkedText, TAP } from "../knowledge/linked-text";
+import { AddressLink, LINK, wide } from "../knowledge/linked-text";
+import { Markdown } from "../knowledge/markdown";
 import { Chip, words } from "../knowledge/parts";
 import { knowledge, refusal } from "../knowledge/service";
 import type { TEntry } from "../knowledge/types";
@@ -35,16 +36,22 @@ type Props = {
 export function EntryRow({ entry, doc, owner, narrow, open, onToggle, onChanged }: Props) {
   return (
     <li className="flex min-w-0 flex-col gap-2">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-label={`${entry.key}: ${entry.body}`}
-        className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-13 text-primary hover:bg-layer-1 md:min-h-8"
-        onClick={onToggle}
-      >
-        <span className="min-w-0 flex-1 truncate">{entry.body}</span>
+      {/* the button lies under the words, since a button can't hold the links in them */}
+      <div className="relative flex min-h-11 w-full min-w-0 items-center gap-2 rounded-md px-2 text-13 text-primary hover:bg-layer-1 md:min-h-8">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={`${entry.key}: ${entry.body}`}
+          className="absolute inset-0 rounded-md"
+          onClick={onToggle}
+        />
+        <Markdown
+          text={entry.body}
+          shape="line"
+          className="pointer-events-none relative flex-1 [&_a]:pointer-events-auto"
+        />
         {!entry.confirmed && <Chip tone="warning">Not confirmed</Chip>}
-      </button>
+      </div>
       {open && (
         <Sheet title={entry.address} narrow={narrow} onClose={onToggle}>
           <EntryDetail entry={entry} doc={doc} owner={owner} onChanged={onChanged} />
@@ -85,18 +92,14 @@ function EntryDetail({ entry, doc, owner, onChanged }: DetailProps) {
         <span className="text-tertiary">{words(entry.kind)}</span>
         {entry.confirmed ? <Chip>Confirmed</Chip> : <Chip tone="warning">Not confirmed</Chip>}
       </div>
-      <div className="text-primary">
-        <LinkedText text={entry.body} />
-      </div>
-      <div className="text-tertiary">
-        Why: {entry.reason ? <LinkedText text={entry.reason} /> : "no reason is written."}
-      </div>
+      <Markdown text={entry.body} className="text-primary" />
+      <Markdown lead="Why:" text={entry.reason || "no reason is written."} className="text-tertiary" />
       {entry.from.item && (
         <div className="text-12 text-tertiary">
           From{" "}
           <Link
             href={itemPath(workspaceSlug, entry.from.item, entry.from.comment)}
-            className={cn("text-link-primary hover:underline", TAP)}
+            className={cn(LINK, wide(entry.from.item))}
           >
             {entry.from.item}
           </Link>

@@ -9,6 +9,7 @@ import { Button } from "@plane/propel/button";
 import { FinishForm } from "../steps/track/finish-form";
 import { changesOf } from "./changes";
 import { AddressLink, LinkedText } from "./linked-text";
+import { Markdown } from "./markdown";
 import { ChangeView, RevisionBody } from "./revision";
 import { refusal } from "./service";
 import type { TDecision, TOperation, TProposal } from "./types";
@@ -28,11 +29,9 @@ function OperationLine({ operation, doc }: { operation: TOperation; doc: string 
   if (operation.op === "add")
     return (
       <span className="flex min-w-0 flex-col gap-0.5">
-        <LinkedText text={String(operation.body ?? "")} />
+        <Markdown text={String(operation.body ?? "")} />
         {operation.reason ? (
-          <span className="text-12 text-tertiary">
-            Why: <LinkedText text={String(operation.reason)} />
-          </span>
+          <Markdown lead="Why:" text={String(operation.reason)} className="text-12 text-tertiary" />
         ) : null}
       </span>
     );

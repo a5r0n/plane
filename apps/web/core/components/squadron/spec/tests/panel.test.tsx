@@ -127,7 +127,7 @@ describe("what the panel shows", () => {
     await open({ owner: false });
     await userEvent.click(section("Must hold"));
     const row = screen.getByRole("button", { name: "M1: Phone width first." });
-    expect(row.querySelector(".truncate")).toBeTruthy();
+    expect(screen.getByText("Phone width first.").closest(".truncate")).toBeTruthy();
     expect(screen.queryByText(/The owner uses a phone/)).toBeNull();
     await userEvent.click(row);
     const card = screen.getByRole("article", { name: `${SPEC}#M1` });

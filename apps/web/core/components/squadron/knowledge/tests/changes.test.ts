@@ -21,8 +21,8 @@ const policy = (level: number) => ({
 describe("changesOf", () => {
   it("shows a new entry against nothing, its words first", () => {
     expect(changesOf({ ...add("New."), floor: true, reason: "Why." }, "charter")).toEqual([
-      { label: "New rule in Rules", before: null, after: "New." },
-      { label: "reason", before: null, after: "Why." },
+      { label: "New rule in Rules", before: null, after: "New.", words: true },
+      { label: "reason", before: null, after: "Why.", words: true },
       { label: "floor", before: null, after: "yes" },
     ]);
   });
@@ -30,7 +30,7 @@ describe("changesOf", () => {
   it("shows each edited field against what it was", () => {
     const op = { op: "edit", key: "R1", reason: "Now.", before: { R1: was }, touches: ["R1"] };
     expect(changesOf(op, "charter")).toEqual([
-      { label: "Edit reason", address: "charter#R1", before: "Once.", after: "Now." },
+      { label: "Edit reason", address: "charter#R1", before: "Once.", after: "Now.", words: true },
     ]);
   });
 
@@ -38,8 +38,8 @@ describe("changesOf", () => {
     const before = { R1: was, R2: { ...was, body: "Older." } };
     const op = { op: "supersede", keys: ["R1", "R2"], body: "One.", reason: "Once.", floor: true, before, touches: [] };
     expect(changesOf(op, "charter")).toEqual([
-      { label: "Replace", address: "charter#R1", before: "Old.", after: null },
-      { label: "Replace", address: "charter#R2", before: "Older.", after: "One." },
+      { label: "Replace", address: "charter#R1", before: "Old.", after: null, words: true },
+      { label: "Replace", address: "charter#R2", before: "Older.", after: "One.", words: true },
       { label: "floor", before: "no", after: "yes" },
     ]);
   });

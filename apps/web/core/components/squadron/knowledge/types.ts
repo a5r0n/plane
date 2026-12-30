@@ -87,7 +87,7 @@ export type TPage = {
   owner: boolean;
   doc?: TDoc;
   entry?: TEntry | null;
-  items?: { item: string; name: string; state: string | null }[] | null;
+  items?: TItemRow[] | null;
   levels?: { policy: { merge: TPolicyRule[]; knowledge: TPolicyRule[]; reviewers: string[] } };
   file?: { repo: string; path: string; url: string | null };
 };
@@ -114,6 +114,17 @@ export type TSpecPanel = {
   changes: TRevision[];
   proposals: TProposal[];
   readiness: TReadiness | null;
+};
+
+export type TItemRow = { item: string; name: string; state: string | null };
+
+/** The item page's Features panel. */
+export type TFeaturesPanel = {
+  epic: boolean;
+  /** `items` is empty unless the page is an epic's. */
+  features: { address: string; name: string; status: string; summary: string; items: TItemRow[] }[];
+  /** An epic's open items that name no feature. */
+  without: TItemRow[];
 };
 
 /** What a proposal sends: one doc, why, and its operations. */

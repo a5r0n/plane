@@ -33,7 +33,10 @@ export const KnowledgeHeader = observer(function KnowledgeHeader({ inbox = false
       </Header.LeftItem>
       {!inbox && (
         <Header.RightItem>
-          <Link href={inboxPath(workspaceSlug)} className="text-13 text-link-primary">
+          <Link
+            href={inboxPath(workspaceSlug)}
+            className="text-13 text-link-primary max-md:-my-1 max-md:flex max-md:h-11 max-md:min-w-11 max-md:items-center max-md:justify-end"
+          >
             {t("sidebar.inbox")}
           </Link>
         </Header.RightItem>

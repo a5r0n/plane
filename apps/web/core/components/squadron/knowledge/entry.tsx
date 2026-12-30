@@ -4,14 +4,15 @@
  * See the LICENSE file for details.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@plane/propel/button";
 import { cn } from "@plane/utils";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { EditForm } from "../spec/entry-row";
 import { addressPath, itemPath } from "./addresses";
-import { AddressLink, LinkedText } from "./linked-text";
+import { AddressLink, LINK, LinkedText, wide } from "./linked-text";
+import { Markdown } from "./markdown";
 import { Chip, words } from "./parts";
 import { knowledge, refusal } from "./service";
 import type { TEntry } from "./types";
@@ -70,14 +71,8 @@ export function EntryCard({ entry, marked = false, canConfirm = false, onConfirm
           Replaced by <AddressLink address={entry.superseded_by} />
         </p>
       )}
-      <div className="text-primary">
-        <LinkedText text={entry.body} />
-      </div>
-      {entry.reason && (
-        <div className="text-tertiary">
-          Why: <LinkedText text={entry.reason} />
-        </div>
-      )}
+      <Markdown text={entry.body} className="text-primary" />
+      {entry.reason && <Markdown lead="Why:" text={entry.reason} className="text-tertiary" />}
       {entry.source?.target && (
         <div className="break-words text-tertiary">
           Source: <LinkedText text={entry.source.target} />
@@ -98,7 +93,7 @@ export function EntryCard({ entry, marked = false, canConfirm = false, onConfirm
           From{" "}
           <Link
             href={itemPath(workspaceSlug, entry.from.item, entry.from.comment)}
-            className="text-link-primary hover:underline"
+            className={cn(LINK, wide(entry.from.item))}
           >
             {entry.from.item}
           </Link>
@@ -137,15 +132,47 @@ const ACTION = "h-11 px-4 md:h-8";
 type RowProps = {
   entry: TEntry;
   marked: boolean;
+  open: boolean;
+  onToggle: () => void;
   canConfirm: boolean;
   onChanged: () => unknown;
 };
 
-/** An entry as its sentence, with its key faint at the side. A tap shows its address, kind, source and actions. */
-export function EntryRow({ entry, marked, canConfirm, onChanged }: RowProps) {
+const LINES = 3;
+
+/** Whether text needs more than three lines at the width it has. It is drawn whole to measure it, before it's shown. */
+function useLong(open: boolean, text: string) {
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const [measured, setMeasured] = useState({ at: "", long: false });
+  const at = `${width} ${text}`;
+
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const watch = new ResizeObserver(() => setWidth(element.clientWidth));
+    setWidth(element.clientWidth);
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (open || !element || measured.at === at) return;
+    const line = parseFloat(getComputedStyle(element).lineHeight) || 20;
+    // short of a fourth line, which leaves room for the gaps between three
+    setMeasured({ at, long: element.clientHeight >= (LINES + 1) * line });
+  }, [open, at, measured.at]);
+
+  return { box, long: !open && measured.at === at && measured.long };
+}
+
+/** An entry as its words, or as a title and a hint when they are long, with its key faint at the side. A tap shows all
+ * of it with its address, kind, source and actions. */
+export function EntryRow({ entry, marked, open, onToggle, canConfirm, onChanged }: RowProps) {
   const { workspaceSlug = "" } = useParams();
   const row = useRef<HTMLElement>(null);
-  const [open, setOpen] = useState(marked);
+  const { box, long } = useLong(open, entry.body);
   const [fixing, setFixing] = useState(false);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -190,19 +217,23 @@ export function EntryRow({ entry, marked, canConfirm, onChanged }: RowProps) {
       <div
         className="flex min-h-11 w-full min-w-0 cursor-pointer items-start gap-2 pl-2 text-13 text-primary"
         onClick={(event) => {
-          if (!(event.target as HTMLElement).closest("a, button")) setOpen(!open);
+          // nor does marking its words, to copy them
+          const marking = !!window.getSelection()?.toString();
+          if (!marking && !(event.target as HTMLElement).closest("a, button")) onToggle();
         }}
       >
         <span className="flex w-3 shrink-0 justify-center pt-2">{!entry.confirmed && <Unconfirmed />}</span>
-        <span className="min-w-0 flex-1 py-2">
-          <LinkedText text={entry.body} />
-        </span>
+        <div className="min-w-0 flex-1 py-2">
+          <div ref={box}>
+            <Markdown text={entry.body} shape={long ? "folded" : undefined} />
+          </div>
+        </div>
         <button
           type="button"
           aria-expanded={open}
           aria-label={`${entry.key}: ${open ? "close" : "open"} its details`}
           className="font-mono flex min-h-11 min-w-11 shrink-0 items-start justify-end px-2 py-2 text-12 text-placeholder"
-          onClick={() => setOpen(!open)}
+          onClick={onToggle}
         >
           {entry.key}
         </button>
@@ -264,11 +295,7 @@ export function EntryFacts({ entry }: { entry: TEntry }) {
         <span className="text-tertiary">{words(entry.kind)}</span>
         <span className="text-tertiary">{entry.confirmed ? "confirmed" : "not confirmed"}</span>
       </div>
-      {entry.reason && (
-        <div className="text-tertiary">
-          Why: <LinkedText text={entry.reason} />
-        </div>
-      )}
+      {entry.reason && <Markdown lead="Why:" text={entry.reason} className="text-tertiary" />}
       {entry.source?.target && (
         <div className="break-words text-tertiary">
           Source: <LinkedText text={entry.source.target} />
@@ -289,7 +316,7 @@ export function EntryFacts({ entry }: { entry: TEntry }) {
           From{" "}
           <Link
             href={itemPath(workspaceSlug, entry.from.item, entry.from.comment)}
-            className="text-link-primary hover:underline"
+            className={cn(LINK, wide(entry.from.item))}
           >
             {entry.from.item}
           </Link>
@@ -309,7 +336,19 @@ type EntriesProps = {
 
 /** A doc's active entries, under its sections, each section with how many aren't confirmed. */
 export function Entries({ sections, entries, marked, canConfirm, onConfirmed }: EntriesProps) {
-  return sections.map((section) => {
+  const [opened, setOpened] = useState(() => new Set(marked ? [marked] : []));
+  useEffect(() => {
+    if (marked) setOpened((now) => new Set(now).add(marked)); // a link to an entry of the doc already shown
+  }, [marked]);
+  const toggle = (address: string) =>
+    setOpened((now) => {
+      const next = new Set(now);
+      if (!next.delete(address)) next.add(address);
+      return next;
+    });
+  const all = entries.every(({ address }) => opened.has(address));
+
+  const parts = sections.map((section) => {
     const here = entries.filter((entry) => entry.section === section);
     if (!here.length) return null;
     const open = here.filter((entry) => !entry.confirmed).length;
@@ -324,6 +363,8 @@ export function Entries({ sections, entries, marked, canConfirm, onConfirmed }: 
             key={entry.id}
             entry={entry}
             marked={entry.address === marked}
+            open={opened.has(entry.address)}
+            onToggle={() => toggle(entry.address)}
             canConfirm={canConfirm}
             onChanged={onConfirmed}
           />
@@ -331,4 +372,23 @@ export function Entries({ sections, entries, marked, canConfirm, onConfirmed }: 
       </div>
     );
   });
+  return (
+    <>
+      {entries.length > 0 && (
+        <div className="flex items-center gap-3 text-13 text-tertiary">
+          <span className="flex-1">
+            {entries.length} {entries.length === 1 ? "entry" : "entries"}
+          </span>
+          <Button
+            variant="secondary"
+            className={ACTION}
+            onClick={() => setOpened(new Set(all ? [] : entries.map(({ address }) => address)))}
+          >
+            {all ? "Close all" : "Open all"}
+          </Button>
+        </div>
+      )}
+      {parts}
+    </>
+  );
 }

@@ -56,6 +56,11 @@ export async function workspace(env: Record<string, string>) {
     agent,
     /** A change the agent proposes to a doc. */
     propose,
+    /** A change the owner accepted, where it waits on them. */
+    settle: async (address: string, ...operations: object[]) => {
+      const { id, status } = await propose(address, "Setup.", ...operations);
+      if (status === "proposed") await owner.call("POST", `knowledge/revisions/${id}/decide/`, { decision: "accept" });
+    },
 
     item: (name: string, fields: object = {}) => owner.call<Item>("POST", `${project}work-items/`, { name, ...fields }),
 

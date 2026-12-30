@@ -11,7 +11,7 @@ import { Button } from "@plane/propel/button";
 import { EditForm } from "../spec/entry-row";
 import { inboxPath } from "./addresses";
 import { EntryFacts } from "./entry";
-import { LinkedText } from "./linked-text";
+import { Markdown } from "./markdown";
 import { knowledge, refusal } from "./service";
 import type { TEntry, TGroupCounts } from "./types";
 
@@ -120,9 +120,7 @@ export function GoThrough({ entries, onChanged, onClose }: WalkProps) {
           <div className="text-12 text-tertiary">
             {total - left.length + 1} of {total} not confirmed
           </div>
-          <p className="text-14 text-primary">
-            <LinkedText text={current.body} />
-          </p>
+          <Markdown text={current.body} className="text-14 text-primary" />
           {fixing ? (
             <EditForm
               entry={current}

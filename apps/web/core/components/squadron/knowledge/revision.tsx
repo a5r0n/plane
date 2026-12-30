@@ -12,16 +12,18 @@ import { useMember } from "@/hooks/store/use-member";
 import { itemPath } from "./addresses";
 import { changesOf } from "./changes";
 import type { TChange } from "./changes";
-import { AddressLink, LinkedText, useTap } from "./linked-text";
+import { AddressLink, LINK, LinkedText, wide } from "./linked-text";
+import { Markdown } from "./markdown";
 import type { TRevision } from "./types";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
 
-function Side({ label, text }: { label: string; text: string | null }) {
+function Side({ label, text, words }: { label: string; text: string | null; words?: boolean }) {
   return (
     <div className="min-w-0 flex-1 rounded-md bg-layer-2 p-2">
       <div className="text-11 text-tertiary">{label}</div>
-      {text === null ? <span className="text-tertiary">Nothing</span> : <LinkedText text={text} />}
+      {text === null && <span className="text-tertiary">Nothing</span>}
+      {text !== null && (words ? <Markdown text={text} /> : <LinkedText text={text} />)}
     </div>
   );
 }
@@ -35,7 +37,7 @@ export function ChangeView({ change }: { change: TChange }) {
         <div className="text-12 text-secondary">
           {change.label} {where}
         </div>
-        <s className="break-words text-secondary">{change.before}</s>
+        <Markdown text={change.before ?? ""} className="text-secondary line-through" />
       </div>
     );
   if (change.shape === "status")
@@ -50,8 +52,8 @@ export function ChangeView({ change }: { change: TChange }) {
         {change.label} {where}
       </div>
       <div className="flex min-w-0 flex-col gap-2 md:flex-row">
-        <Side label="Before" text={change.before} />
-        <Side label="After" text={change.after} />
+        <Side label="Before" text={change.before} words={change.words} />
+        <Side label="After" text={change.after} words={change.words} />
       </div>
     </div>
   );
@@ -63,7 +65,6 @@ type BodyProps = { revision: TRevision; /** Leave out the changes, shown elsewhe
 export const RevisionBody = observer(function RevisionBody({ revision, bare = false }: BodyProps) {
   const { workspaceSlug = "" } = useParams();
   const { getUserDetails } = useMember();
-  const tap = useTap();
   const nameOf = (id: string | null) => (id && getUserDetails(id)?.display_name) || "someone";
   const { cause, challenge, item } = revision;
   const from = cause?.item ?? item;
@@ -91,7 +92,7 @@ export const RevisionBody = observer(function RevisionBody({ revision, bare = fa
       )}
       {cause?.quote && (
         <blockquote className="border-l-2 border-strong pl-2 text-secondary">
-          <LinkedText text={cause.quote} />
+          <Markdown text={cause.quote} />
         </blockquote>
       )}
       <div className="text-12 text-tertiary">
@@ -99,10 +100,7 @@ export const RevisionBody = observer(function RevisionBody({ revision, bare = fa
         {from && (
           <>
             , from{" "}
-            <Link
-              href={itemPath(workspaceSlug, from, cause?.comment)}
-              className={cn("text-link-primary hover:underline", tap)}
-            >
+            <Link href={itemPath(workspaceSlug, from, cause?.comment)} className={cn(LINK, wide(from))}>
               {cause?.comment ? `a comment on ${from}` : from}
             </Link>
           </>

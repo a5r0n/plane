@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TInbox, TPage } from "../types";
@@ -294,6 +294,80 @@ describe("an entry at a glance", () => {
   });
 });
 
+describe("a long entry", () => {
+  const LONG =
+    "**Why it fails**\n\n| Reason | When | Sent |\n|---|---|---|\n| late | after a day | yes |\n\nMore words.";
+  const long = entry({ address: "charter#R1", body: LONG });
+  const short = entry({ address: "charter#R2", body: "Say why." });
+  // jsdom has no layout: an entry with a table is given four lines, any other one
+  beforeEach(() => {
+    vi.spyOn(window.HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.querySelector("table") ? 80 : 20;
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("shows its title and what's inside until it's tapped, and a short one shows whole", async () => {
+    openAt("charter", { doc: doc([long, short]) });
+    const row = await screen.findByRole("article", { name: "charter#R1" });
+    expect(within(row).getByText("Why it fails")).toBeTruthy();
+    expect(within(row).getByText("A table with 1 row, 1 paragraph")).toBeTruthy();
+    expect(within(row).queryByRole("table")).toBeNull();
+    expect(screen.getByText("Say why.")).toBeTruthy();
+    await userEvent.click(within(row).getByText("Why it fails"));
+    expect(within(row).getByRole("table")).toBeTruthy();
+    expect(within(row).queryByText(/A table with/)).toBeNull();
+  });
+
+  it("opens with every other by one button, which then closes them", async () => {
+    openAt("charter", { doc: doc([long, short]) });
+    await userEvent.click(await screen.findByRole("button", { name: "Open all" }));
+    expect(screen.getByRole("table")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Copy address" })).toHaveLength(2);
+    await userEvent.click(screen.getByRole("button", { name: "Close all" }));
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getByRole("button", { name: "Open all" })).toBeTruthy();
+  });
+
+  it("opens at a link to it, from an entry of the same doc too", async () => {
+    const pages: Record<string, Partial<TPage>> = {
+      charter: { doc: doc([long, entry({ address: "charter#R2", body: "See charter#R1." })]) },
+    };
+    pages["charter#R1"] = { ...pages.charter, entry: long };
+    api.page.mockImplementation((_slug: string, address: string) =>
+      Promise.resolve({ address, owner: false, ...pages[address] })
+    );
+    const { router } = renderAt("/acme/knowledge/?address=charter", <AddressPage />);
+    await userEvent.click(await screen.findByRole("link", { name: "charter#R1" }));
+    const row = await screen.findByRole("article", { current: true });
+    expect(within(row).getByRole("table")).toBeTruthy();
+
+    // closed, and linked to again from the page it's already on
+    await userEvent.click(within(row).getByRole("button", { name: /close its details/ }));
+    await act(() => router.navigate(-1));
+    await waitFor(() => expect(screen.queryByRole("article", { current: true })).toBeNull());
+    await userEvent.click(screen.getByRole("link", { name: "charter#R1" }));
+    expect(within(await screen.findByRole("article", { current: true })).getByRole("table")).toBeTruthy();
+  });
+
+  it("holds its raw text when it's edited", async () => {
+    openAt("charter", { doc: doc([long]) });
+    const row = await openRow("charter#R1");
+    await userEvent.click(within(row).getByRole("button", { name: "Suggest a fix" }));
+    expect((within(row).getByRole("textbox", { name: "Text" }) as HTMLTextAreaElement).value).toBe(LONG);
+  });
+
+  it("is never folded in Go through them or the inbox", async () => {
+    openAt("charter", { doc: doc([{ ...long, confirmed: false }]), owner: true });
+    await userEvent.click(await screen.findByRole("button", { name: "Go through them" }));
+    expect(within(screen.getByRole("region", { name: "Go through them" })).getByRole("table")).toBeTruthy();
+    cleanup();
+    api.inbox.mockResolvedValue({ owner: waiting([proposal({ operations: [add(LONG)] })]), review: waiting() });
+    renderAt("/acme/knowledge/inbox/", <KnowledgeInbox />);
+    expect(await screen.findByRole("table")).toBeTruthy();
+  });
+});
+
 const index = (fields: object = {}) => ({
   owner: true,
   waiting: { owner: 6, review: 1, groups: { status: 1, retire: 2, read: 3 } },
@@ -382,7 +456,7 @@ describe("the inbox in groups", () => {
     const groups = await screen.findAllByRole("region");
     expect(groups.map((one) => one.getAttribute("aria-label"))).toEqual(["Status changes", "Retirements"]);
     expect(within(groups[0]).getByText(/planned → live/)).toBeTruthy();
-    expect(within(groups[1]).getByText("A test note.").tagName).toBe("S");
+    expect(within(groups[1]).getByText("A test note.").closest(".line-through")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Read before you accept · 1" })).toBeTruthy();
     expect(within(groups[0]).getByRole("checkbox").closest("label")?.className).toContain("min-h-11");
   });

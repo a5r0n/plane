@@ -9,3 +9,7 @@
 **Edit:** catalog entry for playwright-core
 
 **Why:** Drives the browser in the E2E suite
+
+**Edit:** catalog's react-markdown moved from 8 to 10
+
+**Why:** 8 fails to load with the mdast-util-to-hast 13 that `overrides` forces

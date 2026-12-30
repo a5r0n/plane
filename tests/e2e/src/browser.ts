@@ -6,8 +6,8 @@
 
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
-import { chromium, type Browser, type Page } from "playwright-core";
-import { afterAll, beforeAll } from "vitest";
+import { chromium, type Browser, type Locator, type Page } from "playwright-core";
+import { afterAll, beforeAll, expect } from "vitest";
 import { WEB_URL } from "./plane";
 
 export const DESKTOP = { width: 1280, height: 800 };
@@ -40,17 +40,43 @@ export const useBrowser = () => {
   return { open };
 };
 
-/** The boxes of the page itself that scroll or cut off sideways; text cut by an ellipsis is meant to. */
-export const sidewaysOverflow = (page: Page) =>
-  page.evaluate(() => {
-    // the app's shell, with its top bar and sidebars, has a <main> around the page's own
-    const main = [...document.querySelectorAll("main")].at(-1);
-    if (!main) return ["no page"];
-    return [document.documentElement, main, ...main.querySelectorAll("*")]
+/** The boxes in `root`, and the page itself, that scroll or cut off sideways. Text cut by an ellipsis is meant to,
+ * a code block scrolls in its own box, and a box of 1px is a label for screen readers. */
+export const overflowIn = (root: Locator) =>
+  root.evaluate((top) =>
+    [document.documentElement, top, ...top.querySelectorAll("*")]
       .filter((el) => {
         const style = getComputedStyle(el);
         const clips = el === document.documentElement || style.overflowX !== "visible";
-        return clips && style.textOverflow !== "ellipsis" && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1;
+        const meant = style.textOverflow === "ellipsis" || el.tagName === "PRE";
+        return clips && !meant && el.clientWidth > 1 && el.scrollWidth > el.clientWidth + 1;
       })
-      .map((el) => `${el.tagName}.${el.className} ${el.scrollWidth} > ${el.clientWidth}`);
-  });
+      .map((el) => `${el.tagName}.${el.className} ${el.scrollWidth} > ${el.clientWidth}`)
+  );
+
+/** The same for all of a page: the app's shell, with its top bar and sidebars, has a <main> around the page's own. */
+export const sidewaysOverflow = (page: Page) => overflowIn(page.locator("main").last());
+
+/** Every control in `root` that shows, with its size on screen. */
+export const controlsIn = (root: Locator) =>
+  root.evaluate((top) =>
+    [...top.querySelectorAll('button, a, summary, input, textarea, select, [role="button"]')]
+      .map((el) => {
+        const box = el.getBoundingClientRect();
+        const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 60);
+        return { tag: el.tagName.toLowerCase(), name, width: box.width, height: box.height };
+      })
+      .filter((box) => box.width > 0 && box.height > 0)
+  );
+
+/** At phone width, in this state: nothing to tap in `root` is under 44px either way, and nothing scrolls sideways. */
+export const expectFits = async (root: Locator, state: string) => {
+  const boxes = await controlsIn(root);
+  expect(boxes.length, state).toBeGreaterThan(0);
+  expect(
+    boxes.filter((box) => box.width < 44 || box.height < 44),
+    state
+  ).toEqual([]);
+  expect(await overflowIn(root), state).toEqual([]);
+  return boxes;
+};
