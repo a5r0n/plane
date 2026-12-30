@@ -95,9 +95,13 @@ services:
       - ./tests/e2e/.config:/e2e-config:ro
     ports:
       - "127.0.0.1:${E2E_API_PORT:-18000}:8000"
+    # the query keeps its answer out of the web app's cache: one cached during setup says "not set up" for two hours
     healthcheck:
       test:
-        ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/instances/')"]
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/instances/?health')
       interval: 2s
       timeout: 5s
       retries: 60
