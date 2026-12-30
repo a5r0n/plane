@@ -1,0 +1,13 @@
+# What look's stack changes in docker-compose-e2e.yml; stack.sh fills in LOOK_DIR.
+services:
+  db:
+    volumes:
+      - ${LOOK_DIR}/plane.sql:/docker-entrypoint-initdb.d/plane.sql:ro
+    # over TCP: while Postgres loads the dump it answers on its socket only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U plane -d plane"]
+
+  api:
+    # who the owner is, once they've signed up
+    volumes:
+      - ${LOOK_DIR}/config:/e2e-config:ro

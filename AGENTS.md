@@ -34,3 +34,9 @@ Prereq (once): `./setup.sh` — generates `apps/api/.env` from `.env.example`.
 - Teardown: `docker compose -f docker-compose-test.yml down -v`
 
 See `apps/api/tests/RUNNING_TESTS.md` for the full walkthrough and troubleshooting; see `apps/api/tests/TESTING_GUIDE.md` for test conventions and fixtures.
+
+<!-- squadron -->
+
+## Seeing a web change
+
+A change to what the web app shows is looked at before delivery, at phone and desktop size, with the scenarios in `tests/look`. See `tests/look/README.md`.

@@ -1263,6 +1263,12 @@ docker compose -f docker-compose-e2e.yml down
 `E2E_API_PORT`, `E2E_LIVE_PORT` and `E2E_WEB_PORT` move the published ports (18000, 13100, 13000); point the suite
 at them with `E2E_API_URL`, `E2E_LIVE_URL` and `E2E_WEB_URL`.
 
+## look
+
+[`tests/look`](tests/look/README.md) lets agents see the web app: it opens the fork's screens in a throwaway stack built
+from the checkout and leaves screenshots at phone and desktop size. It asserts no flows and never runs in CI. The tool it
+uses isn't a dependency of the repo.
+
 ## Migrations
 
 Fork tables come from the fork's own migration graph in `apps/api/plane/ext/migrations/`, under

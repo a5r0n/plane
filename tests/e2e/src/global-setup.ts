@@ -25,8 +25,8 @@ const GITHUB_REPOS = new URL("../.config/github-repos", import.meta.url);
 /** The repo whose webhook events land in the suite's project. */
 export const REPO = "e2e/app";
 
-/** Sets the stack up over HTTP as a new user would; reruns against the same stack reuse the admin. */
-export default async function setup(project: TestProject) {
+/** Signs in as the instance's admin, signed up the way a new user would; reruns against the same stack reuse them. */
+export async function signInAdmin(): Promise<{ user: BrowserSession; userId: string }> {
   // an instance set up by an earlier run refuses a second admin; signing in then is enough
   await new BrowserSession().submitForm("/api/instances/admins/sign-up/", {
     email: EMAIL,
@@ -45,14 +45,19 @@ export default async function setup(project: TestProject) {
     user.json(`/api/users/me/${route}/`, { method: "PATCH", body: JSON.stringify({ [done]: true }) });
   await finish("onboard", "is_onboarded");
   await finish("tour-completed", "is_tour_completed");
+  return { user, userId: me.id };
+}
 
+/** Sets the stack up over HTTP as a new user would. */
+export default async function setup(project: TestProject) {
+  const { user, userId } = await signInAdmin();
   const workspace = await createWorkspace(user);
-  await writeFile(STEP_EFFECTS, JSON.stringify({ owners: [me.id] }), { mode: 0o644 });
+  await writeFile(STEP_EFFECTS, JSON.stringify({ owners: [userId] }), { mode: 0o644 });
   await writeFile(GITHUB_REPOS, `${REPO}=${workspace.projectId}`, { mode: 0o644 });
 
   project.provide("stack", {
     cookie: user.cookieHeader,
-    userId: me.id,
+    userId,
     ...workspace,
   });
 }
