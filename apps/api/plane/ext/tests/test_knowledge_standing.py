@@ -184,19 +184,25 @@ def test_what_the_agent_cannot_read_is_not_replaced(team, workspace, project, ot
     assert status(old) == "proposed"
 
 
-def test_another_agents_proposal_is_not_settled_past_its_decider(team, world):  # noqa: F811
-    old = ok(team.agent.propose(PROFILE, {**ADD, "section": "Board rules"}))["id"]
-    assert team.agent.get(old).json()["waits_on"] == "owner"
+def test_a_later_version_waits_on_who_decides_the_first(team, world, inbox):  # noqa: F811
     note = {**FACT, "from_source": "x"}
-    refused(team.pilot.propose(PROFILE, note, replaces=old), "waits on the owner")
-    refused(team.pilot.propose(PROFILE, note, item=world.item, replaces=old), "waits on the owner")
-    assert status(old) == "proposed"
-    own = ok(team.pilot.propose(PROFILE, {**ADD, "section": "Board rules"}, replaces=old))["id"]
-    refused(team.pilot.propose(PROFILE, note, replaces=own), f"{old} waits on the owner")  # nor in two steps
-    assert (status(old), status(own)) == ("replaced", "proposed")
-    team.pilot.decide(own, "withdraw")
-    ok(team.agent.propose(PROFILE, note, item=world.item, replaces=old))  # its own, which it could withdraw
-    assert status(old) == "replaced"
+    ok(team.pilot.propose(PROFILE, note), "applied")  # on its own
+    first = ok(team.agent.propose(PROFILE, {**ADD, "section": "Board rules"}))["id"]
+    second = ok(team.pilot.propose(PROFILE, note, item=world.item, replaces=first))
+    third = ok(team.pilot.propose(PROFILE, note, replaces=second["id"]))
+    assert [(one["level"], one["waits_on"]) for one in (second, third)] == [(2, "owner")] * 2
+    assert list(inbox()) == [third["id"]]
+    assert team.wingman.decide(third["id"]).status_code == 403
+    team.owner.accept(third["id"])
+
+
+def test_a_later_version_goes_to_the_same_review(team, world, inbox):  # noqa: F811
+    world.entry("project_profile", "fact", confirmed=False)
+    old = ok(team.agent.propose(PROFILE, {**reword("Five.", "F1"), "from_source": "x"}, item=world.item))
+    new = ok(team.pilot.propose(PROFILE, {**FACT, "from_source": "x"}, replaces=old["id"]))
+    assert (new["level"], new["waits_on"], new["item"]) == (1, "review", world.item)
+    assert set(old["rules"]) <= set(new["rules"])
+    assert list(inbox("review")) == [new["id"]]
 
 
 # out of date

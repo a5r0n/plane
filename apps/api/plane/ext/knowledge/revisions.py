@@ -113,22 +113,9 @@ def _replace(old, revision, proposer_id):
     """Take `old` out of what waits, as `revision` is its later version."""
     if old.address != revision.address and (old.doc_id is None or old.doc_id != revision.doc_id):
         raise RevisionError(f"replaces: that revision changes {old.address}, not {revision.address}")
-    # an agent can't settle another's proposal, or one that waits behind its own, past who decides it
-    behind = old if revision.decided_by_id is None else None
-    while behind:
-        if behind.created_by_id != proposer_id and _rank(revision) < _rank(behind):
-            decider = "review" if behind.level == 1 else "owner"
-            raise RevisionError(
-                f"replaces: {behind.pk} waits on the {decider}, and this one wouldn't: propose it without replaces"
-            )
-        behind = behind.replaces
     Revision.objects.filter(pk=old.pk).update(
         status=Revision.Status.REPLACED, decided_by=proposer_id, decided_at=timezone.now()
     )
-
-
-def _rank(revision):
-    return 2 if revision.level is None else revision.level
 
 
 def _wait_again(revision):
@@ -174,6 +161,10 @@ def propose(request, reader, writer, workspace, body):
         judge = levels.Judge(edit, free, item, plan is not None, rule, policy)
         rules = judge.rules(done)
         level = levels.level(rules, policy, judge.reworded)
+        if old:
+            # whoever decides the old one decides its later version, so no agent settles it by naming it
+            level = None if None in (level, old.level) else max(level, old.level)
+            rules, item = [*rules, *(rule for rule in old.rules if rule not in rules)], item or old.item
         if decider is None:
             if cause:
                 _came_from(cause, edit)

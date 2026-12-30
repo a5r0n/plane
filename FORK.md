@@ -970,9 +970,9 @@ that proposed it may, so not an owner or a reviewer either: they reject. It beco
 **Replacing.** A proposal may name the waiting one it is a later version of: `"replaces": <revision id>`. Both change the
 same doc, and the caller can read the old one, whoever proposed it. The old one becomes `replaced`, its `replaced_by`
 names the new one, and it can't be decided. When the new one is rejected or withdrawn, the old one is `proposed` again.
-Naming one that is replaced already answers 409 with the latest one. Replacing another account's proposal is refused when
-the new one would skip who decides the old one: it applies at once, or waits on a review where the old one waits on the
-owner. The same goes for those further back in the chain. An owner's word is never refused so.
+Naming one that is replaced already answers 409 with the latest one. The new one waits on whoever decides the old one, or
+on the owner when its own changes need that: it takes the higher `level`, the old one's `rules` and, naming no item, its
+`item`. So a version that would apply at once waits, unless it is an owner's word.
 
 **Two on one thing** (`standing.py`). While a newer waiting revision changes the same entry, or the same doc, record,
 `changes` or policy, accepting the older one answers 409, and a merge doesn't apply it. `leave_out` counts: what is left
