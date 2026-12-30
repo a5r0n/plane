@@ -25,5 +25,5 @@ test("Proposals that aged, and two on one entry", async ({ app, page, look }) =>
   await expect(page.getByRole("article", { name: "Proposal for charter" })).toHaveCount(3);
   await expect(page.getByRole("region", { name: "Retirements" }).getByRole("listitem")).toHaveCount(2);
   await page.getByText("Out of date").scrollIntoViewIfNeeded();
-  await look("out-of-date");
+  await look();
 });
