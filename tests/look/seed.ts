@@ -36,7 +36,7 @@ export async function workspace(env: Record<string, string>) {
   await writeFile(`/tmp/${env.LOOK_STACK}/config/step-effects.json`, JSON.stringify({ owners: [userId] }));
   const { workspaceSlug: slug, projectId, apiKey, agentKey } = await createWorkspace(user);
   await patch(user, `/api/workspaces/${slug}/`, { name: "Look" });
-  // Plane gives a new project a random one
+  // the web app shows a project without one with a random icon
   await patch(user, `/api/workspaces/${slug}/projects/${projectId}/`, {
     logo_props: { in_use: "icon", icon: { name: "Folder", color: "#6d7b8a", background_color: "#6d7b8a" } },
   });
