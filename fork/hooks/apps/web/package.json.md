@@ -5,3 +5,7 @@
 **Edit:** deps `@tiptap/core` and `@tiptap/pm`, at the catalog's version like `@plane/editor`
 
 **Why:** the editor extension that links addresses in comments
+
+**Edit:** dep `remark-gfm`, at the catalog's version
+
+**Why:** Tables in knowledge entries

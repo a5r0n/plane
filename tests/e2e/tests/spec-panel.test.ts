@@ -7,7 +7,7 @@
 /* oxlint-disable no-await-in-loop -- one page, one state at a time */
 import type { Page } from "playwright-core";
 import { beforeAll, describe, expect, inject, it } from "vitest";
-import { PHONE, useBrowser } from "../src/browser";
+import { expectFits, PHONE, useBrowser } from "../src/browser";
 import { ApiClient, BrowserSession } from "../src/plane";
 import { createWorkspace, type Workspace } from "../src/workspace";
 
@@ -39,44 +39,11 @@ const entryAt = (address: string) => owner.call<Entry>("GET", `knowledge/entries
 
 const panelOf = (page: Page) => page.locator('[data-squadron="spec-panel"]');
 const itemPage = () => `/${workspace.workspaceSlug}/browse/E2E-${item.sequence_id}/`;
-const SELECTOR = 'button, a, summary, input, textarea, select, [role="button"]';
-
-/** Every control in the panel and its sheets that shows, with its size on screen. */
-const controls = (page: Page) =>
-  panelOf(page).evaluate((root, selector) => {
-    return [...root.querySelectorAll(selector)]
-      .map((el) => {
-        const box = el.getBoundingClientRect();
-        const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 60);
-        return { tag: el.tagName.toLowerCase(), name, width: box.width, height: box.height };
-      })
-      .filter((box) => box.width > 0 && box.height > 0);
-  }, SELECTOR);
-
-/** The panel's boxes, and the page itself, that scroll or cut off sideways; Plane's own rows around it may. */
-const overflow = (page: Page) =>
-  panelOf(page).evaluate((root) =>
-    [document.documentElement, root, ...root.querySelectorAll("*")]
-      .filter((el) => {
-        const style = getComputedStyle(el);
-        const clips = el === document.documentElement || style.overflowX !== "visible";
-        return clips && style.textOverflow !== "ellipsis" && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1;
-      })
-      .map((el) => `${el.tagName}.${el.className} ${el.scrollWidth} > ${el.clientWidth}`)
-  );
-
 const seen: Box[] = [];
 
-/** In this state: nothing in the panel under 44px either way, and nothing on the page scrolling sideways. */
+/** The panel and its sheets fit the phone in this state. */
 const measure = async (page: Page, state: string) => {
-  const boxes = await controls(page);
-  expect(boxes.length, state).toBeGreaterThan(0);
-  expect(
-    boxes.filter((box) => box.width < 44 || box.height < 44),
-    state
-  ).toEqual([]);
-  expect(await overflow(page), state).toEqual([]);
-  seen.push(...boxes);
+  seen.push(...(await expectFits(panelOf(page), state)));
 };
 
 beforeAll(async () => {

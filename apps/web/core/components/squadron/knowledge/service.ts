@@ -8,7 +8,17 @@ import { API_BASE_URL } from "@plane/constants";
 // services
 import { APIService } from "@/services/api.service";
 // local imports
-import type { TDecision, TIndex, TInbox, TPage, TProposalInput, TRevision, TRevisionPage, TSpecPanel } from "./types";
+import type {
+  TDecision,
+  TFeaturesPanel,
+  TIndex,
+  TInbox,
+  TPage,
+  TProposalInput,
+  TRevision,
+  TRevisionPage,
+  TSpecPanel,
+} from "./types";
 
 /** Session routes from plane/ext; a refusal throws the API's body, `{ error }`. */
 export class KnowledgeService extends APIService {
@@ -59,6 +69,12 @@ export class KnowledgeService extends APIService {
   specPanel(slug: string, projectId: string, issueId: string) {
     return this.unwrap<TSpecPanel>(
       this.get(`/api/workspaces/${slug}/projects/${projectId}/issues/${issueId}/spec-panel/`)
+    );
+  }
+
+  featuresPanel(slug: string, projectId: string, issueId: string) {
+    return this.unwrap<TFeaturesPanel>(
+      this.get(`/api/workspaces/${slug}/projects/${projectId}/issues/${issueId}/features-panel/`)
     );
   }
 

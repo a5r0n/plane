@@ -1110,9 +1110,11 @@ the revision's id and the addresses it touched, never the text. The item's activ
   aren't listed. A guest who can't read the project's docs doesn't get the entry. Read from
   `knowledge/index/?project=<id>`.
 - `/<slug>/knowledge/?address=<any address>` opens every form. It marks the entry named, opens it and scrolls to
-  it, also one that was replaced (with a link to its successor) or retired. An entry shows as its sentence, with an
-  open dot when it isn't confirmed and its key at the side; a tap opens its address, kind, reason and source, and
-  Confirm (an owner account), Suggest a fix (sent as a `supersede`), Copy address and History. An owner also gets
+  it, also one that was replaced (with a link to its successor) or retired. An entry shows with an open dot when
+  it isn't confirmed and its key at the side: whole when it fits in three lines, else as its bold title (or its first
+  two lines) and a hint of what's inside. The fold is measured on screen. A tap opens all of it, with its address, kind,
+  reason and source, and Confirm (an owner account), Suggest a fix (sent as a `supersede`), Copy address and History.
+  Open all does it for the whole doc. An owner also gets
   Go through them for the doc's unconfirmed entries; nothing confirms more than one at a time. Below are the doc's revisions, and on a feature the open items changing it. `levels` shows
   the policy, and a file links to GitHub. A feature with no doc yet has a page too. Read from
   `knowledge/page/?address=`.
@@ -1142,7 +1144,23 @@ on a phone, in place on a wider screen) with its reason, whether it's confirmed,
 Edit. New words in an edit are sent as a `supersede`, which gives the entry a new key. The change line says
 "since you approved" only when the viewer is the owner whose finish set the baseline, "since <name> approved"
 for another owner, "since work started" for a start, and "since its baseline" otherwise. Every control in it is
-44px or more on a phone (`TapTargets` in `linked-text.tsx` does this for address links).
+44px or more on a phone (`LINK` in `linked-text.tsx` does this for links in text).
+
+**The Features panel** (`components/squadron/features/`), above the Spec panel, is read-only and comes from the
+session-only `projects/<id>/issues/<id>/features-panel/` (`features_panel.py`). An item's lists the features its spec
+names in `changes`. An epic's lists those that it or any item below it changes, cancelled items aside, with the items
+behind each and the open items that name none. It gives a reader only the features and items they can open, and no
+feature means no panel. An epic's agent context doesn't take in what its items change.
+
+**An entry's words are Markdown** (`markdown.tsx`, with its tree plugins in `markdown-tree.ts`): its text, its reason
+and a quote, wherever they show. Edit boxes and the API keep the raw text. Three rules go beyond the library's:
+
+- HTML shows as text and an image as a link, so an entry never loads anything;
+- every address stays a link, in code and tables too, and a single line break stays one;
+- an entry that Markdown would cut (footnotes, a row with too many cells) shows as plain text.
+
+A table of three or more columns shows each row as a block on a phone. A doc's summary, sources and a revision's own
+reason aren't Markdown.
 
 Addresses in entries, inbox cards and item comments are links to the address page. In running text that takes an
 entry's address or a doc's; a bare `charter` or `levels` stays text. In a comment the link is drawn by an editor
@@ -1238,7 +1256,11 @@ API token, project), then checks cross-service flows:
 - `tests/knowledge-pages.test.ts`: the knowledge pages in a real browser, in a workspace of its own. Every form of
   entry address but `group:` (nothing creates one over the API; component tests cover it) is tapped in a doc page,
   an inbox card and an item comment, and opens its entry, in view. The owner accepts two proposals and rejects
-  one, then accepts an agent's system repo. The four pages fit a phone's width.
+  one, then accepts an agent's system repo. The four pages fit a phone's width, and so do long entries with tables,
+  code, links and endless words, closed, open one at a time and all open, with 44px for everything to tap. An image
+  in an entry is never asked for.
+- `tests/features-panel.test.ts`: the Features panel of an item and of an epic at a phone's width, closed and open,
+  each measured the same way; its links; and no panel for an item that names no feature.
 - `tests/spec-panel.test.ts`: the Spec panel at a phone's width, on a spec the owner's Approve baselined. Folded,
   with an entry open, editing it, with the changes open and with a Reject note open, nothing scrolls sideways
   and every button, link and field in the panel measures 44px or more each way. The owner accepts the

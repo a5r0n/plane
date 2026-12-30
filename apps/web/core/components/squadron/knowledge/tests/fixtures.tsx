@@ -11,6 +11,13 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { SWRConfig } from "swr";
 import type { TDoc, TEntry, TOperation, TProposal } from "../types";
 
+// jsdom has no layout, so nothing in it ever changes size
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 /** One entry address of every doc form. */
 export const FORMS = [
   "charter#R1",

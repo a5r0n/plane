@@ -10,7 +10,7 @@ import { ChevronDown } from "lucide-react";
 import useSWR from "swr";
 import { cn } from "@plane/utils";
 import { useMember } from "@/hooks/store/use-member";
-import { AddressLink, TapTargets } from "../knowledge/linked-text";
+import { AddressLink } from "../knowledge/linked-text";
 import { ProposalCard } from "../knowledge/proposal-card";
 import { RevisionBody } from "../knowledge/revision";
 import { knowledge } from "../knowledge/service";
@@ -42,21 +42,19 @@ export const SpecPanel = observer(function SpecPanel({ workspaceSlug, projectId,
   if (waiting) summary.push(`${waiting} waiting`);
 
   return (
-    <TapTargets.Provider value>
-      <section aria-label="Spec" data-squadron="spec-panel" className="flex min-w-0 flex-col py-2">
-        <button
-          type="button"
-          aria-expanded={isOpen}
-          className={cn(ROW, "font-medium text-primary hover:bg-layer-1")}
-          onClick={() => setOpen(!isOpen)}
-        >
-          <span className="text-14">Spec</span>
-          <span className="font-normal min-w-0 flex-1 truncate text-tertiary">{summary.join(" · ")}</span>
-          <ChevronDown className={cn("size-4 shrink-0 transition-transform", { "-rotate-90": !isOpen })} />
-        </button>
-        {isOpen && <Body slug={workspaceSlug} panel={data} reload={reload} />}
-      </section>
-    </TapTargets.Provider>
+    <section aria-label="Spec" data-squadron="spec-panel" className="flex min-w-0 flex-col py-2">
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        className={cn(ROW, "font-medium text-primary hover:bg-layer-1")}
+        onClick={() => setOpen(!isOpen)}
+      >
+        <span className="text-14">Spec</span>
+        <span className="font-normal min-w-0 flex-1 truncate text-tertiary">{summary.join(" · ")}</span>
+        <ChevronDown className={cn("size-4 shrink-0 transition-transform", { "-rotate-90": !isOpen })} />
+      </button>
+      {isOpen && <Body slug={workspaceSlug} panel={data} reload={reload} />}
+    </section>
   );
 });
 

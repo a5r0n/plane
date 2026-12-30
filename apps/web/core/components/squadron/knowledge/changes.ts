@@ -13,6 +13,8 @@ export type TChange = {
   before: string | null;
   after: string | null;
   shape?: "retire" | "status";
+  /** The values are an entry's text or reason. */
+  words?: boolean;
 };
 
 const named = (value: string) => value.replaceAll("_", " ");
@@ -43,6 +45,7 @@ const flatten = (value: unknown, at = ""): Record<string, string | null> => {
 
 const ENTRY_OPS = new Set(["add", "edit", "supersede", "retire"]);
 const FIRST = ["body", "reason"];
+const isWords = (name: string) => FIRST.includes(name) || undefined;
 
 type TState = Record<string, unknown>;
 
@@ -84,6 +87,7 @@ export const changesOf = ({ op, before, touches: _touches, ...fields }: TOperati
       label: index ? named(name) : `New ${named(String(kind))} in ${String(section)}`,
       before: null,
       after: show(values[name]),
+      words: isWords(name),
     }));
 
   const extra = { ...(kind === undefined ? {} : { kind }), ...(section === undefined ? {} : { section }) };
@@ -94,6 +98,7 @@ export const changesOf = ({ op, before, touches: _touches, ...fields }: TOperati
       address: `${doc}#${key}`,
       before: show(state[name]),
       after: show(value),
+      words: isWords(name),
     }));
   }
   // supersede: each replaced entry as it reads, then the one that replaces them
@@ -103,10 +108,16 @@ export const changesOf = ({ op, before, touches: _touches, ...fields }: TOperati
     address: `${doc}#${key}`,
     before: show(state.body),
     after: index === states.length - 1 ? show(values.body) : null,
+    words: true,
   }));
   const { body: _body, ...others } = values;
   const rest = Object.entries({ ...others, ...extra })
     .filter(([name, value]) => show(value) !== show(first[name]))
-    .map(([name, value]) => ({ label: named(name), before: show(first[name]), after: show(value) }));
+    .map(([name, value]) => ({
+      label: named(name),
+      before: show(first[name]),
+      after: show(value),
+      words: isWords(name),
+    }));
   return [...replaced, ...rest];
 };

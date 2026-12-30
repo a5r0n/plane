@@ -7,7 +7,7 @@
 /* oxlint-disable no-await-in-loop -- one page, one tap at a time */
 import type { Page } from "playwright-core";
 import { beforeAll, describe, expect, inject, it } from "vitest";
-import { PHONE, sidewaysOverflow, useBrowser } from "../src/browser";
+import { expectFits, overflowIn, PHONE, sidewaysOverflow, useBrowser } from "../src/browser";
 import { ApiClient, BrowserSession } from "../src/plane";
 import { createWorkspace, type Workspace } from "../src/workspace";
 
@@ -133,6 +133,91 @@ describe("every form of address opens its entry", () => {
     const page = await open(cookie, path("ref:passing#T1"));
     await expectOpened(page, "ref:passing#T1");
     expect(await marked(page).innerText()).toMatch(/Retired[\s\S]*Soon gone\./);
+  });
+});
+
+describe("long entries at phone width", () => {
+  const code = "```";
+  const word = "z".repeat(120);
+  const bodies = [
+    `**Two columns**\n\n| Field | Meaning |\n|---|---|\n| \`${word}\` | ${"Long words about it. ".repeat(8)}|`,
+    `**Four columns**\n\n| Reason | When | Where | Sent |\n|---|---|---|---|\n| late | ${word} | charter#R1 | |`,
+    `**A call**\n\n${code}json\n{ "link": "https://files.example/${word}" }\n${code}\n\nMore.\n\nAnd more.`,
+    `**In a sentence**\n\nIt follows \`charter#R1\` and [it](https://docs.example/) for E2E-1, as https://docs.example/${word} says.\n\n${word}`,
+    '**A picture**\n\n![A photo](https://pictures.example/a.png)\n\n<img src="https://pictures.example/b.png">\n\nMore.',
+  ];
+  // what the agent may add there itself never waits in the inbox, but a rule does
+  const waits = (body: string) => rule("Rules", body);
+  const doc = "ref:long";
+  const row = (page: Page, n: number) => page.getByRole("article", { name: `${doc}#T${n}`, exact: true });
+
+  beforeAll(() => settle(doc, ref("Short enough to show whole."), ...bodies.map(ref)));
+
+  it("fit the screen closed, open one at a time and all open", async () => {
+    const page = await open(cookie, path(doc), PHONE);
+    const main = page.locator('[data-squadron="knowledge-page"]');
+    await page.getByText("A table with 1 row", { exact: true }).first().waitFor();
+    await row(page, 1).getByText("Short enough to show whole.").waitFor();
+    expect(await main.locator("article :is(table, pre)").count()).toBe(0);
+    await expectFits(main, "closed");
+    const toInbox = await page.getByRole("link", { name: "Inbox", exact: true }).boundingBox();
+    expect(Math.min(toInbox?.width ?? 0, toInbox?.height ?? 0)).toBeGreaterThanOrEqual(44);
+
+    for (const [n, body] of bodies.entries()) {
+      const entry = row(page, n + 2);
+      await entry.getByText(body.split("**")[1], { exact: true }).click();
+      await entry.getByRole("button", { name: "Copy address" }).waitFor();
+      await expectFits(main, `open: ${body.slice(0, 20)}`);
+      await entry.locator("button[aria-expanded]").click();
+      await entry.getByRole("button", { name: "Copy address" }).waitFor({ state: "detached" });
+    }
+
+    await page.getByRole("button", { name: "Open all" }).click();
+    await page.getByRole("button", { name: "Close all" }).waitFor();
+    expect(await main.locator("article table").count()).toBe(2);
+    await expectFits(main, "all open");
+
+    // each row of the wide table is a block: the column's name beside the value, and no empty cell
+    const cells = row(page, 3).locator("tbody td:visible");
+    expect((await cells.allInnerTexts()).map((text) => text.replace(/\s+/g, " "))).toEqual([
+      "late",
+      `When ${word}`,
+      "Where charter#R1",
+    ]);
+    const pre = row(page, 4).locator("pre");
+    expect(await pre.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+
+    await row(page, 5).getByRole("link", { name: "charter#R1" }).click();
+    await expectOpened(page, "charter#R1");
+    await page.context().close();
+  });
+
+  it("load nothing from an address in them, there or in the inbox", async () => {
+    await propose("charter", "One more picture.", waits(bodies[4]));
+    for (const [at, shown] of [
+      [path(`${doc}#T6`), marked],
+      [inbox(), (page: Page) => card(page, "One more picture.")],
+    ] as const) {
+      const page = await open(cookie, inbox());
+      const asked: string[] = [];
+      page.on("request", (request) => asked.push(new URL(request.url()).hostname));
+      await page.goto(at);
+      await shown(page).getByText('<img src="https://pictures.example/b.png">').waitFor();
+      expect(await shown(page).locator("img").count()).toBe(0);
+      expect(asked.length).toBeGreaterThan(0);
+      expect(asked).not.toContain("pictures.example");
+      await page.context().close();
+    }
+  });
+
+  it("don't scroll the inbox sideways", async () => {
+    await propose("charter", "Five long ones.", ...bodies.map(waits));
+    const page = await open(cookie, inbox(), PHONE);
+    const waiting = card(page, "Five long ones.");
+    await waiting.locator("table").first().waitFor();
+    expect(await overflowIn(waiting)).toEqual([]);
+    expect(await sidewaysOverflow(page)).toEqual([]);
+    await page.context().close();
   });
 });
 

@@ -21,6 +21,7 @@ from plane.ext.knowledge.confirm_views import (
     UnconfirmEndpoint,
 )
 from plane.ext.knowledge.context import ContextEndpoint, SessionContextEndpoint
+from plane.ext.knowledge.features_panel import FeaturesPanelEndpoint
 from plane.ext.knowledge.foldback_views import (
     FoldbackMarkEndpoint,
     SessionFoldbackEndpoint,
@@ -251,6 +252,11 @@ urlpatterns = [
         SESSION_PROJECT + "issues/<uuid:issue_id>/spec-panel/",
         SpecPanelEndpoint.as_view(),
         name="squadron-session-spec-panel",
+    ),
+    path(
+        SESSION_PROJECT + "issues/<uuid:issue_id>/features-panel/",
+        FeaturesPanelEndpoint.as_view(),
+        name="squadron-session-features-panel",
     ),
     path(
         SESSION_PROJECT + "issues/<uuid:issue_id>/foldback/",

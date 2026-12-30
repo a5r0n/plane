@@ -11,7 +11,14 @@ export const words = (value: string) => value.replaceAll("_", " ");
 
 /** The knowledge pages' column: one readable width, and no sideways scroll on a phone. */
 export function Column({ children }: { children: ReactNode }) {
-  return <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-6 p-4 pb-20 md:p-6">{children}</div>;
+  return (
+    <div
+      data-squadron="knowledge-page"
+      className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-6 p-4 pb-20 md:p-6"
+    >
+      {children}
+    </div>
+  );
 }
 
 export function Section({ title, children }: { title: string; children: ReactNode }) {
