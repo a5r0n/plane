@@ -1123,16 +1123,16 @@ the revision's id and the addresses it touched, never the text. The item's activ
   tree, then the charter, profiles, active designs and references. Specs, and docs that are settled or retired,
   aren't listed. A guest who can't read the project's docs doesn't get the entry. Read from
   `knowledge/index/?project=<id>`.
-- `/<slug>/knowledge/?address=<any address>` opens every form. It marks the entry named and opens it, also
-  one that was replaced (with a link to its successor) or retired. Its top goes to the top
-  of the page, or as near as the page scrolls, once the long
-  entries around it are folded, and again when its link is followed again. An entry shows with an open dot when it isn't confirmed and its key at the side: whole when it fits in three lines, else as its bold title (or its first
-  two lines) and a hint of what's inside. The fold is measured on screen. A tap opens all of it, with its address, kind,
-  reason and source, and Confirm (an owner account), Suggest a fix (sent as a `supersede`), Copy address and History.
-  Open all does it for the whole doc. An owner also gets
-  Go through them for the doc's unconfirmed entries; nothing confirms more than one at a time. Below are the doc's revisions, and on a feature the open items changing it. `levels` shows
-  the policy, and a file links to GitHub. A feature with no doc yet has a page too. Read from
-  `knowledge/page/?address=`.
+- `/<slug>/knowledge/?address=<any address>` opens every form. It marks the entry named and opens it, also one that was
+  replaced (with a link to its successor) or retired. Its top goes to the top of the page, or as near as the page
+  scrolls, once the long entries around it are folded, and again when its link is followed again. An entry shows with
+  an open dot when it isn't confirmed and its key at the side: whole when it fits in three lines, else as its bold
+  title (or its first two lines) and a hint of what's inside. The fold is measured on screen. A tap opens all of it,
+  with its address, kind, reason and source, and Confirm (an owner account), Suggest a fix (sent as a `supersede`),
+  Copy address and History. Open all does it for the whole doc. An owner also gets Go through them for the doc's
+  unconfirmed entries; nothing confirms more than one at a time. Below are the doc's revisions, and on a feature the
+  open items changing it. `levels` shows the policy, and a file links to GitHub. A feature with no doc yet has a page
+  too. Read from `knowledge/page/?address=`.
 - `/<slug>/knowledge/inbox/`: what waits on the owner, then what waits on a review, newest first and at most 100
   of each. What waits on the owner is grouped by each card's `group` (`browse.group_of`): `status` (it only moves
   doc or feature statuses), then `retire` (it only retires entries), each with one Accept and Reject for the ticked
