@@ -9,6 +9,7 @@ import { Button } from "@plane/propel/button";
 import { cn } from "@plane/utils";
 import { useParams } from "next/navigation";
 import Link from "next/link";
+import { useLocation } from "react-router";
 import { EditForm } from "../spec/entry-row";
 import { addressPath, itemPath } from "./addresses";
 import { AddressLink, LINK, LinkedText, wide } from "./linked-text";
@@ -25,15 +26,24 @@ type Props = {
   onConfirmed?: () => unknown;
 };
 
+/** Scrolls to the entry a link names, once the long entries around it are folded, and again each time it's followed. */
+function useScrollTo(marked: boolean, id: string) {
+  const { key } = useLocation();
+  const element = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!marked) return;
+    // the folds are drawn before the next frame, but after this effect
+    const frame = requestAnimationFrame(() => element.current?.scrollIntoView({ block: "start" }));
+    return () => cancelAnimationFrame(frame);
+  }, [marked, id, key]);
+  return element;
+}
+
 export function EntryCard({ entry, marked = false, canConfirm = false, onConfirmed }: Props) {
   const { workspaceSlug = "" } = useParams();
-  const card = useRef<HTMLElement>(null);
+  const card = useScrollTo(marked, entry.id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (marked) card.current?.scrollIntoView({ block: "center" });
-  }, [marked, entry.id]);
 
   const confirm = async () => {
     setBusy(true);
@@ -171,17 +181,13 @@ function useLong(open: boolean, text: string) {
  * of it with its address, kind, source and actions. */
 export function EntryRow({ entry, marked, open, onToggle, canConfirm, onChanged }: RowProps) {
   const { workspaceSlug = "" } = useParams();
-  const row = useRef<HTMLElement>(null);
+  const row = useScrollTo(marked, entry.id);
   const { box, long } = useLong(open, entry.body);
   const [fixing, setFixing] = useState(false);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const doc = entry.address.split("#")[0];
-
-  useEffect(() => {
-    if (marked) row.current?.scrollIntoView({ block: "center" });
-  }, [marked, entry.id]);
 
   const confirm = async () => {
     setBusy(true);
@@ -337,9 +343,13 @@ type EntriesProps = {
 /** A doc's active entries, under its sections, each section with how many aren't confirmed. */
 export function Entries({ sections, entries, marked, canConfirm, onConfirmed }: EntriesProps) {
   const [opened, setOpened] = useState(() => new Set(marked ? [marked] : []));
-  useEffect(() => {
-    if (marked) setOpened((now) => new Set(now).add(marked)); // a link to an entry of the doc already shown
-  }, [marked]);
+  const visit = `${useLocation().key} ${marked}`;
+  const [last, setLast] = useState(visit);
+  if (visit !== last) {
+    // a link to an entry of the doc already shown: open it in the same drawing, before the scroll
+    setLast(visit);
+    if (marked) setOpened((now) => new Set(now).add(marked));
+  }
   const toggle = (address: string) =>
     setOpened((now) => {
       const next = new Set(now);

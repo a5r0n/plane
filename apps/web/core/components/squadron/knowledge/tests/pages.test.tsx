@@ -67,7 +67,21 @@ describe("the address page", () => {
     const other = entry({ address: `${at}#${key}9` });
     openAt(address, { doc: doc([other, mine], { address: at }), entry: mine });
     expect((await screen.findByRole("article", { current: true })).getAttribute("aria-label")).toBe(address);
+    await waitFor(() => expect(scrolled).toHaveBeenCalled());
     expect(scrolled.mock.calls).toEqual([[address]]);
+  });
+
+  it("opens it and scrolls to it again when its link is followed again", async () => {
+    const mine = entry({ address: "charter#R1" });
+    const other = entry({ address: "charter#R2", body: "As charter#R1 says." });
+    openAt("charter#R1", { doc: doc([mine, other]), entry: mine });
+    const row = await screen.findByRole("article", { current: true });
+    await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
+    await userEvent.click(within(row).getByRole("button", { expanded: true }));
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("link", { name: "charter#R1" }));
+    await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(2));
+    expect(within(row).getByRole("button", { expanded: true })).toBeTruthy();
   });
 
   it("opens a replaced entry with a link to its successor", async () => {
