@@ -7,7 +7,7 @@
 /* oxlint-disable no-await-in-loop -- one page, one tap at a time */
 import type { Page } from "playwright-core";
 import { beforeAll, describe, expect, inject, it } from "vitest";
-import { expectFits, overflowIn, PHONE, sidewaysOverflow, useBrowser } from "../src/browser";
+import { DESKTOP, expectFits, overflowIn, PHONE, sidewaysOverflow, useBrowser } from "../src/browser";
 import { ApiClient, BrowserSession } from "../src/plane";
 import { createWorkspace, type Workspace } from "../src/workspace";
 
@@ -133,6 +133,107 @@ describe("every form of address opens its entry", () => {
     const page = await open(cookie, path("ref:passing#T1"));
     await expectOpened(page, "ref:passing#T1");
     expect(await marked(page).innerText()).toMatch(/Retired[\s\S]*Soon gone\./);
+  });
+});
+
+/** A table this many rows long. */
+const tableOf = (count: number) =>
+  `| Reason | Meaning |\n|---|---|\n${Array.from({ length: count }, (_, n) => `| r${n + 1} | It stops. |`).join("\n")}`;
+
+describe("a link to an entry below long ones", () => {
+  const doc = "ref:tall";
+  const fits = `${doc}#T8`;
+  const tall = `${doc}#T9`;
+  const titles: Record<string, string> = { [fits]: "It fits", [tall]: "It is taller than the window" };
+
+  // each one above folds to two lines once it's measured, so the page gets much shorter
+  beforeAll(() =>
+    settle(
+      doc,
+      ref(`See ${doc}#T8 and ${doc}#T9.`),
+      ...Array.from({ length: 6 }, (_, n) => ref(`**Long ${n + 1}**\n\n${tableOf(20)}`)),
+      ref(`**${titles[fits]}**\n\n${tableOf(8)}`),
+      ref(`**${titles[tall]}**\n\n${tableOf(60)}`),
+      ...Array.from({ length: 6 }, (_, n) => ref(`**After ${n + 1}**\n\n${tableOf(20)}`))
+    )
+  );
+
+  /** The part of the page area, below the header, that these take up, in px from its top. */
+  const within = (page: Page, address: string) =>
+    marked(page).evaluate((entry, title) => {
+      let area = entry.parentElement;
+      while (area && getComputedStyle(area).overflowY !== "scroll") area = area.parentElement;
+      const heading = [...entry.querySelectorAll("strong")].find((one) => one.textContent === title);
+      if (!area || !heading) return null;
+      const { top, height } = area.getBoundingClientRect();
+      const from = (box: DOMRect) => ({ top: box.top - top, bottom: box.bottom - top });
+      return { height, title: from(heading.getBoundingClientRect()), entry: from(entry.getBoundingClientRect()) };
+    }, titles[address]);
+
+  /** Where it is once it stops moving. */
+  const settled = async (page: Page, address: string) => {
+    await page.waitForURL((url) => url.searchParams.get("address") === address);
+    await expect.poll(() => marked(page).getAttribute("aria-label")).toBe(address);
+    await marked(page).getByRole("table").waitFor();
+    let last = "";
+    await expect
+      .poll(
+        async () => {
+          const now = JSON.stringify(await within(page, address));
+          const still = now === last;
+          last = now;
+          return still;
+        },
+        { interval: 300 }
+      )
+      .toBe(true);
+    const at = await within(page, address);
+    if (!at) throw new Error(`${address} shows no title`);
+    return at;
+  };
+
+  /** Its title is in view, and all of it when it's no taller than the page area. */
+  const expectShown = async (page: Page, address: string, how: string) => {
+    const { height, title, entry } = await settled(page, address);
+    expect(entry.bottom - entry.top > height, `${address} is taller than the page area`).toBe(address === tall);
+    expect(title.top, how).toBeGreaterThanOrEqual(0);
+    expect(title.bottom, how).toBeLessThanOrEqual(height);
+    if (address === tall) return;
+    expect(entry.top, how).toBeGreaterThanOrEqual(-1);
+    expect(entry.bottom, how).toBeLessThanOrEqual(height + 1);
+  };
+
+  // Chromium holds what's in view still when something above it folds, and some browsers don't
+  it.each([
+    ["desktop", DESKTOP, fits, true],
+    ["desktop", DESKTOP, tall, true],
+    ["phone", PHONE, fits, true],
+    ["phone", PHONE, tall, true],
+    ["desktop", DESKTOP, fits, false],
+    ["phone", PHONE, tall, false],
+  ])("shows it from its title on: %s, %o, %s, scroll anchoring %s", async (_, viewport, address, anchoring) => {
+    const page = await open(cookie, inbox(), viewport);
+    if (!anchoring) {
+      await page.addInitScript(() => {
+        const sheet = new CSSStyleSheet(); // a <style> would go when React draws the head
+        sheet.replaceSync("* { overflow-anchor: none }");
+        document.adoptedStyleSheets = [sheet];
+      });
+    }
+    await page.goto(path(address));
+    await expectShown(page, address, "from its own address");
+
+    await page.goto(path(`${doc}#T1`));
+    const link = page.getByRole("article", { name: `${doc}#T1`, exact: true }).getByRole("link", { name: address });
+    await link.click();
+    await expectShown(page, address, "from a link in the same doc");
+    await link.click(); // it's further up, so this scrolls away first
+    await expectShown(page, address, "from the same link again");
+    await page.goBack();
+    await expect.poll(() => marked(page).getAttribute("aria-label")).toBe(`${doc}#T1`);
+    await link.click(); // the page has it loaded by now
+    await expectShown(page, address, "from the link after going back");
+    await page.context().close();
   });
 });
 

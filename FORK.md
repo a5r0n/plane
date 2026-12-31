@@ -1123,9 +1123,9 @@ the revision's id and the addresses it touched, never the text. The item's activ
   tree, then the charter, profiles, active designs and references. Specs, and docs that are settled or retired,
   aren't listed. A guest who can't read the project's docs doesn't get the entry. Read from
   `knowledge/index/?project=<id>`.
-- `/<slug>/knowledge/?address=<any address>` opens every form. It marks the entry named, opens it and scrolls to
-  it, also one that was replaced (with a link to its successor) or retired. An entry shows with an open dot when
-  it isn't confirmed and its key at the side: whole when it fits in three lines, else as its bold title (or its first
+- `/<slug>/knowledge/?address=<any address>` opens every form. It marks the entry named and opens it, also
+  one that was replaced (with a link to its successor) or retired. Its top goes to the top of the page, once the long
+  entries around it are folded, and again when its link is followed again. An entry shows with an open dot when it isn't confirmed and its key at the side: whole when it fits in three lines, else as its bold title (or its first
   two lines) and a hint of what's inside. The fold is measured on screen. A tap opens all of it, with its address, kind,
   reason and source, and Confirm (an owner account), Suggest a fix (sent as a `supersede`), Copy address and History.
   Open all does it for the whole doc. An owner also gets
@@ -1273,8 +1273,9 @@ API token, project), then checks cross-service flows:
   proposer withdraws first the one and then the other, which nobody else may.
 - `tests/knowledge-pages.test.ts`: the knowledge pages in a real browser, in a workspace of its own. Every form of
   entry address but `group:` (nothing creates one over the API; component tests cover it) is tapped in a doc page,
-  an inbox card and an item comment, and opens its entry, in view. The owner accepts two proposals and rejects
-  one, then accepts an agent's system repo. The four pages fit a phone's width, and so do long entries with tables,
+  an inbox card and an item comment, and opens its entry, in view. An entry below long ones
+  shows from its title on, at desktop and phone size, whether it fits the page or is taller. The owner accepts two
+  proposals and rejects one, then accepts an agent's system repo. The four pages fit a phone's width, and so do long entries with tables,
   code, links and endless words, closed, open one at a time and all open, with 44px for everything to tap. An image
   in an entry is never asked for.
 - `tests/features-panel.test.ts`: the Features panel of an item and of an epic at a phone's width, closed and open,
