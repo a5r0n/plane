@@ -1124,7 +1124,8 @@ the revision's id and the addresses it touched, never the text. The item's activ
   aren't listed. A guest who can't read the project's docs doesn't get the entry. Read from
   `knowledge/index/?project=<id>`.
 - `/<slug>/knowledge/?address=<any address>` opens every form. It marks the entry named and opens it, also
-  one that was replaced (with a link to its successor) or retired. Its top goes to the top of the page, once the long
+  one that was replaced (with a link to its successor) or retired. Its top goes to the top
+  of the page, or as near as the page scrolls, once the long
   entries around it are folded, and again when its link is followed again. An entry shows with an open dot when it isn't confirmed and its key at the side: whole when it fits in three lines, else as its bold title (or its first
   two lines) and a hint of what's inside. The fold is measured on screen. A tap opens all of it, with its address, kind,
   reason and source, and Confirm (an owner account), Suggest a fix (sent as a `supersede`), Copy address and History.
